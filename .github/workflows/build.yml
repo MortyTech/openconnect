@@ -35,4 +35,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd build && shasum -a 256 *.dmg > SHA256SUMS.txt)
-          gh release create "$GITHUB_REF_NAME" build/*.dmg build/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --prerelease
+          gh release create "$GITHUB_REF_NAME" build/*.dmg build/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

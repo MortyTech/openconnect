@@ -6,6 +6,11 @@ An unofficial, native macOS menu bar app for the [OpenConnect](https://www.infra
 
 It connects to the VPNs that client supports: Cisco AnyConnect and ocserv, Fortinet, Palo Alto GlobalProtect, Pulse and Juniper, F5 and Array Networks.
 
+<p>
+  <img src="docs/menu.png" width="400" alt="The menu: Disconnect All with the VPN address, VPN Details, a checked connected profile and a second profile to connect">
+  <img src="docs/window.png" width="440" alt="The details window: profile list, server, username, password and the splitter with its list of IPs">
+</p>
+
 - **Profiles**: connect and disconnect each one from the menu bar, several at the same time.
 - **Splitter**: an on/off switch per profile. On: only the IPv4 addresses and networks you list go through the VPN, and DNS is not changed. Off: the VPN server decides.
 - **Passwords** are kept in the macOS Keychain.
