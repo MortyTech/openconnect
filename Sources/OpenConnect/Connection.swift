@@ -37,6 +37,8 @@ final class Connection: ObservableObject {
         watch = TunnelWatch()
         set(.connecting)
         start()
+        // Without automatic reconnect only openconnect itself tries to resume, as in a terminal.
+        guard request.reconnect else { return }
         watchTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkTunnel() }
         }
@@ -53,7 +55,7 @@ final class Connection: ObservableObject {
 
     /// After sleep: do not wait for openconnect to notice that the old connection is dead.
     func wake() {
-        guard state == .connected else { return }
+        guard state == .connected, request?.reconnect == true else { return }
         watch.restart()
         softReconnect()
     }
@@ -157,8 +159,8 @@ final class Connection: ObservableObject {
 
         let failure = Failure(log: attemptLog)
         // A connection that was up and dropped is dialled again. A refused login or certificate is not.
-        // There is no limit, because the network can be away for hours. Disconnect stops it.
-        if case .other = failure, state != .connecting {
+        // Only with automatic reconnect on. There is no limit, because the network can be away for hours. Disconnect stops it.
+        if case .other = failure, state != .connecting, request?.reconnect == true {
             retries += 1
             let delay = min(10 * retries, 60)
             set(.reconnecting)

@@ -81,6 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             item.isEnabled = state != .disconnecting
         }
         if !vpn.store.profiles.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(withTitle: "Version \(Helper.appVersion)", action: nil, keyEquivalent: "").isEnabled = false
         menu.addItem(withTitle: "Quit OpenConnect", action: #selector(NSApplication.terminate), keyEquivalent: "q")
     }
 

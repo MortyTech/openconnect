@@ -19,10 +19,51 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
+/// Runs a system tool and returns what it prints.
+@discardableResult
+func run(_ path: String, _ arguments: [String]) -> String {
+    let process = Process(), output = Pipe()
+    process.executableURL = URL(fileURLWithPath: path)
+    process.arguments = arguments
+    process.standardInput = FileHandle.nullDevice
+    process.standardOutput = output
+    process.standardError = FileHandle.nullDevice
+    guard (try? process.run()) != nil else { return "" }
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    return String(decoding: data, as: UTF8.self)
+}
+
+/// Removes the route to the VPN server that an earlier network left behind.
+func removeStaleRoute(to address: String) {
+    let family = address.contains(":") ? "inet6" : "inet"
+    guard ServerRoute.isStale(address, in: run("/usr/sbin/netstat", ["-rn", "-f", family])) else { return }
+    say("The network changed. Removing the old route to \(address).")
+    run("/sbin/route", ["-n", "delete", "-\(family)", "-host", address])
+}
+
+/// The IP addresses of a host name; an IP address gives itself.
+func addresses(of host: String) -> Set<String> {
+    var hints = addrinfo(), list: UnsafeMutablePointer<addrinfo>?
+    hints.ai_socktype = SOCK_STREAM
+    guard getaddrinfo(host, nil, &hints, &list) == 0 else { return [] }
+    defer { freeaddrinfo(list) }
+    var result = Set<String>()
+    for info in sequence(first: list, next: { $0?.pointee.ai_next }) {
+        guard let info = info?.pointee else { break }
+        var name = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        if getnameinfo(info.ai_addr, info.ai_addrlen, &name, socklen_t(name.count), nil, 0, NI_NUMERICHOST) == 0 {
+            result.insert(String(cString: name))
+        }
+    }
+    return result
+}
+
 func runScript() -> Never {
     let env = ProcessInfo.processInfo.environment
     let reason = env["reason"] ?? ""
     if reason == "attempt-reconnect" { say(HelperEvent.reconnecting.line) }
+    if let server = env["VPNGATEWAY"] { removeStaleRoute(to: server) }
 
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -43,6 +84,7 @@ func connect() -> Never {
     guard let line = readLine(), let request = try? JSONDecoder().decode(ConnectRequest.self, from: Data(line.utf8))
     else { fail("The connection request is not valid.") }
     do { try request.validate() } catch { fail((error as? RequestError)?.message ?? "\(error)") }
+    addresses(of: ServerRoute.host(of: request.server)).forEach(removeStaleRoute)
 
     let process = Process(), input = Pipe(), output = Pipe()
     process.executableURL = folder.appendingPathComponent("bin/openconnect")

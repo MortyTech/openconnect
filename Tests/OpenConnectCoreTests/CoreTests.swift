@@ -42,6 +42,9 @@ let good = ConnectRequest(server: "192.0.2.10", username: "me", password: "x y'$
     #expect(args.contains("--no-dtls"))
     #expect(args.suffix(2) == ["--", "192.0.2.10"])
     #expect(!args.contains { $0.contains(request.password) })
+    #expect(!args.contains("--force-dpd=15"))
+    request.reconnect = true
+    #expect(request.openconnectArguments(script: "S").contains("--force-dpd=15"))
 }
 
 @Test func splitter() {
@@ -113,4 +116,24 @@ private func actions(_ watch: inout TunnelWatch, seconds: Int, _ counters: (Int)
 @Test func countersOfAnInterface() {
     #expect(packetCounters(of: "lo0") != nil)
     #expect(packetCounters(of: "nope9") == nil)
+}
+
+@Test func serverHost() {
+    for server in ["vpn.example.com", "https://vpn.example.com", "vpn.example.com:8443", "https://vpn.example.com:8443/group"] {
+        #expect(ServerRoute.host(of: server) == "vpn.example.com")
+    }
+}
+
+@Test func staleServerRoute() {
+    func table(_ defaults: String, _ pinned: String = "203.0.113.7  192.168.0.1  UGHS  en0") -> String {
+        "Routing tables\n\nInternet:\nDestination Gateway Flags Netif Expire\n\(defaults)\n127.0.0.1  127.0.0.1  UH  lo0\n\(pinned)\n"
+    }
+    func stale(_ table: String) -> Bool { ServerRoute.isStale("203.0.113.7", in: table) }
+    let tunnels = "default  link#26  UCSIg  utun6\ndefault  10.1.1.2  UGScg  utun7\n"
+    #expect(!stale(table(tunnels + "default  192.168.0.1  UGScg  en0")))   // same network
+    #expect(stale(table(tunnels + "default  172.20.10.1  UGScg  en0")))    // another Wi-Fi
+    #expect(stale(table(tunnels + "default  192.168.0.1  UGScg  en7")))    // same router address, other interface
+    #expect(!stale(table(tunnels)))                                        // no network
+    #expect(!stale(table("default  172.20.10.1  UGScg  en0", "203.0.113.77  192.168.0.1  UGHS  en0")))  // not pinned
+    #expect(!stale(table("default  172.20.10.1  UGScg  en0", "203.0.113.7  link#12  UHLWI  en0")))      // not ours
 }

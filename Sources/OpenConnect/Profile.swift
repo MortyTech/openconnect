@@ -13,11 +13,19 @@ struct Profile: Codable, Identifiable, Equatable {
     var dtls = false
     var splitEnabled = false
     var routes = ""
+    /// Optional, because profiles saved before 0.2.2 do not have it. Use `autoReconnect`.
+    var reconnect: Bool?
+
+    var autoReconnect: Bool {
+        get { reconnect ?? false }
+        set { reconnect = newValue ? true : nil }
+    }
 
     func request(password: String) -> ConnectRequest {
         ConnectRequest(server: server, username: username, password: password, vpnProtocol: vpnProtocol,
                        group: group, pin: pin, dtls: dtls,
-                       routes: splitEnabled ? Route.parseList(routes).routes.map(\.description) : nil)
+                       routes: splitEnabled ? Route.parseList(routes).routes.map(\.description) : nil,
+                       reconnect: autoReconnect)
     }
 
     func trimmed() -> Profile {

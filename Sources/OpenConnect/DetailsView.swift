@@ -148,6 +148,10 @@ struct DetailsView: View {
             Toggle("Open at login", isOn: Binding(get: { model.openAtLogin }, set: model.setOpenAtLogin))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding([.horizontal, .bottom], 10)
+            Text("Version \(Helper.appVersion)")
+                .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding([.horizontal, .bottom], 10)
         }
     }
 }
@@ -226,6 +230,14 @@ struct ProfilePane: View {
                     Text(model.draft.splitEnabled
                          ? "One IP or network per line, like 10.20.30.0/24."
                          : "Off: the VPN server decides what goes through the VPN, often everything.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section {
+                    Toggle("Reconnect automatically", isOn: $model.draft.autoReconnect)
+                } footer: {
+                    Text(model.draft.autoReconnect
+                         ? "Logs in again after a drop, or when no traffic comes back, until you disconnect."
+                         : "Off: works like openconnect in a terminal. It tries to resume for about 5 minutes, then stays disconnected.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Advanced") {

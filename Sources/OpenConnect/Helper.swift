@@ -4,6 +4,8 @@ import Foundation
 enum Helper {
     static let path = "/Library/PrivilegedHelperTools/OpenConnect/openconnect-helper"
 
+    static let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
+
     static var isCurrent: Bool {
         guard let bundled = try? Data(contentsOf: Bundle.main.resourceURL!.appending(path: "Helper/BUILD_ID")) else { return false }
         return FileManager.default.contents(atPath: "/Library/PrivilegedHelperTools/OpenConnect/BUILD_ID") == bundled

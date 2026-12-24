@@ -32,9 +32,12 @@ public struct ConnectRequest: Codable {
     public var dtls: Bool
     /// nil: splitter off, the VPN server decides what is routed.
     public var routes: [String]?
+    /// The app watches the tunnel and dials again. Off: plain openconnect, as in a terminal.
+    public var reconnect: Bool
 
     public init(server: String, username: String, password: String, vpnProtocol: VPNProtocol = .anyconnect,
-                group: String = "", pin: String = "", dtls: Bool = false, routes: [String]? = nil) {
+                group: String = "", pin: String = "", dtls: Bool = false, routes: [String]? = nil,
+                reconnect: Bool = false) {
         self.server = server
         self.username = username
         self.password = password
@@ -43,6 +46,7 @@ public struct ConnectRequest: Codable {
         self.pin = pin
         self.dtls = dtls
         self.routes = routes
+        self.reconnect = reconnect
     }
 
     public static func isValidServer(_ s: String) -> Bool {
@@ -72,9 +76,11 @@ public struct ConnectRequest: Codable {
     }
 
     /// --force-dpd: ask the server every 15 seconds if it is still there, also when it does not request that.
+    /// Only for automatic reconnect.
     public func openconnectArguments(script: String) -> [String] {
-        var args = ["--non-inter", "--passwd-on-stdin", "--force-dpd=15", "--protocol=\(vpnProtocol.rawValue)",
+        var args = ["--non-inter", "--passwd-on-stdin", "--protocol=\(vpnProtocol.rawValue)",
                     "--user=\(username)", "--script=\(script)"]
+        if reconnect { args.append("--force-dpd=15") }
         if !group.isEmpty { args.append("--authgroup=\(group)") }
         if !pin.isEmpty { args.append("--servercert=\(pin)") }
         if !dtls { args.append("--no-dtls") }
