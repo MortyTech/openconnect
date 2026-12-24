@@ -8,7 +8,7 @@ It connects to the VPNs that client supports: Cisco AnyConnect and ocserv, Forti
 
 <p>
   <img src="docs/menu.png" width="400" alt="The menu: Disconnect All with the VPN address, VPN Details, a checked connected profile and a second profile to connect">
-  <img src="docs/window.png" width="440" alt="The details window: profile list, server, username, password and the splitter with its list of IPs">
+  <img src="docs/window.png" width="440" alt="The details window: profile list, server, username, password, the splitter with its list of IPs and automatic reconnect">
 </p>
 
 - **Profiles**: connect and disconnect each one from the menu bar, several at the same time.
