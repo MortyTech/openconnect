@@ -1,6 +1,6 @@
 import Foundation
 
-/// An IPv4 network that goes through the VPN, e.g. 10.20.30.0/24 or a single address.
+/// An IPv4 network, e.g. 10.20.30.0/24 or a single address.
 public struct Route: Equatable {
     public let network: UInt32
     public let prefix: Int
@@ -24,17 +24,8 @@ public struct Route: Equatable {
     public var netmask: String { Route.format(Route.mask(prefix)) }
     public var description: String { "\(address)/\(prefix)" }
 
-    /// Splits text on spaces, commas and new lines. `invalid` holds the entries that are not IPv4 routes.
-    public static func parseList(_ text: String) -> (routes: [Route], invalid: [String]) {
-        var routes: [Route] = [], invalid: [String] = []
-        for item in text.split(whereSeparator: { $0.isWhitespace || $0 == "," }) {
-            if let route = Route(String(item)) {
-                if !routes.contains(route) { routes.append(route) }
-            } else {
-                invalid.append(String(item))
-            }
-        }
-        return (routes, invalid)
+    public func contains(_ other: Route) -> Bool {
+        other.prefix >= prefix && other.network & Route.mask(prefix) == network
     }
 
     private static func mask(_ prefix: Int) -> UInt32 { UInt32.max << UInt32(32 - prefix) }

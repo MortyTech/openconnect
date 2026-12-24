@@ -30,14 +30,17 @@ public struct ConnectRequest: Codable {
     public var group: String
     public var pin: String
     public var dtls: Bool
-    /// nil: splitter off, the VPN server decides what is routed.
-    public var routes: [String]?
+    public var split: SplitMode
+    /// The splitter's IPs, networks and host names.
+    public var entries: [String]
+    /// Only for `exclude`: use the VPN's DNS servers, or keep the Mac's own and reach them outside the VPN.
+    public var vpnDNS: Bool
     /// The app watches the tunnel and dials again. Off: plain openconnect, as in a terminal.
     public var reconnect: Bool
 
     public init(server: String, username: String, password: String, vpnProtocol: VPNProtocol = .anyconnect,
-                group: String = "", pin: String = "", dtls: Bool = false, routes: [String]? = nil,
-                reconnect: Bool = false) {
+                group: String = "", pin: String = "", dtls: Bool = false, split: SplitMode = .off,
+                entries: [String] = [], vpnDNS: Bool = true, reconnect: Bool = false) {
         self.server = server
         self.username = username
         self.password = password
@@ -45,7 +48,9 @@ public struct ConnectRequest: Codable {
         self.group = group
         self.pin = pin
         self.dtls = dtls
-        self.routes = routes
+        self.split = split
+        self.entries = entries
+        self.vpnDNS = vpnDNS
         self.reconnect = reconnect
     }
 
@@ -68,19 +73,20 @@ public struct ConnectRequest: Codable {
         guard !password.isEmpty, Self.isPlainText(password) else { throw RequestError(message: "The password is not valid.") }
         guard Self.isPlainText(group) else { throw RequestError(message: "The group is not valid.") }
         guard pin.isEmpty || Self.isValidPin(pin) else { throw RequestError(message: "The certificate fingerprint is not valid.") }
-        if let routes {
-            guard !routes.isEmpty, routes.allSatisfy({ Route($0) != nil }) else {
-                throw RequestError(message: "The splitter needs at least one valid IP or network.")
-            }
+        guard split != .off else { return }
+        guard entries.allSatisfy({ let list = SplitList($0); return list.invalid.isEmpty && list.entries.count == 1 }) else {
+            throw RequestError(message: "The splitter's list is not valid.")
+        }
+        guard split == .exclude || !entries.isEmpty else {
+            throw RequestError(message: "The splitter needs at least one IP, network or host name.")
         }
     }
 
-    /// --force-dpd: ask the server every 15 seconds if it is still there, also when it does not request that.
-    /// Only for automatic reconnect.
+    /// --force-dpd: when nothing arrives, ask the server if it is still there, also when it does not request
+    /// that. It keeps an idle connection open and finds a dead one, which openconnect then resumes.
     public func openconnectArguments(script: String) -> [String] {
-        var args = ["--non-inter", "--passwd-on-stdin", "--protocol=\(vpnProtocol.rawValue)",
+        var args = ["--non-inter", "--passwd-on-stdin", "--force-dpd=\(reconnect ? 15 : 30)", "--protocol=\(vpnProtocol.rawValue)",
                     "--user=\(username)", "--script=\(script)"]
-        if reconnect { args.append("--force-dpd=15") }
         if !group.isEmpty { args.append("--authgroup=\(group)") }
         if !pin.isEmpty { args.append("--servercert=\(pin)") }
         if !dtls { args.append("--no-dtls") }

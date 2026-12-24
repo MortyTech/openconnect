@@ -13,12 +13,19 @@ public enum ServerRoute {
     /// Reads `netstat -rn`: does the server's host route lead to another router than the default route?
     /// Without a network there is nothing to compare with, so the route stays.
     public static func isStale(_ address: String, in table: String) -> Bool {
-        let rows = table.split(separator: "\n").map { $0.split(separator: " ") }.filter { $0.count >= 4 }
-        guard let pinned = rows.first(where: { $0[0] == address && $0[2].contains("G") && $0[2].contains("S") }),
-              let current = rows.first(where: {
-                  $0[0] == "default" && !$0[1].hasPrefix("link#") && !$0[3].hasPrefix("utun") && !$0[3].hasPrefix("ipsec")
-              })
+        guard let current = router(in: table), let pinned = rows(table).first(where: { $0[0] == address && $0[2].contains("G") && $0[2].contains("S") })
         else { return false }
-        return pinned[1] != current[1] || pinned[3] != current[3]
+        return pinned[1] != current.address || pinned[3] != current.interface
+    }
+
+    /// The router of the network in use, not of a VPN.
+    public static func router(in table: String) -> (address: String, interface: String)? {
+        rows(table).first {
+            $0[0] == "default" && !$0[1].hasPrefix("link#") && !$0[3].hasPrefix("utun") && !$0[3].hasPrefix("ipsec")
+        }.map { (String($0[1]), String($0[3])) }
+    }
+
+    private static func rows(_ table: String) -> [[Substring]] {
+        table.split(separator: "\n").map { $0.split(separator: " ") }.filter { $0.count >= 4 }
     }
 }

@@ -8,62 +8,16 @@ import OpenConnectCore
 let executable = Bundle.main.executableURL!.resolvingSymlinksInPath()
 let folder = executable.deletingLastPathComponent()
 
-func say(_ line: String) {
-    // write(2), not FileHandle: a closed pipe must not stop the clean disconnect.
-    let bytes = Array((line + "\n").utf8)
-    _ = bytes.withUnsafeBytes { write(1, $0.baseAddress, $0.count) }
-}
-
 func fail(_ message: String) -> Never {
     say(message)
     exit(1)
-}
-
-/// Runs a system tool and returns what it prints.
-@discardableResult
-func run(_ path: String, _ arguments: [String]) -> String {
-    let process = Process(), output = Pipe()
-    process.executableURL = URL(fileURLWithPath: path)
-    process.arguments = arguments
-    process.standardInput = FileHandle.nullDevice
-    process.standardOutput = output
-    process.standardError = FileHandle.nullDevice
-    guard (try? process.run()) != nil else { return "" }
-    let data = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    return String(decoding: data, as: UTF8.self)
-}
-
-/// Removes the route to the VPN server that an earlier network left behind.
-func removeStaleRoute(to address: String) {
-    let family = address.contains(":") ? "inet6" : "inet"
-    guard ServerRoute.isStale(address, in: run("/usr/sbin/netstat", ["-rn", "-f", family])) else { return }
-    say("The network changed. Removing the old route to \(address).")
-    run("/sbin/route", ["-n", "delete", "-\(family)", "-host", address])
-}
-
-/// The IP addresses of a host name; an IP address gives itself.
-func addresses(of host: String) -> Set<String> {
-    var hints = addrinfo(), list: UnsafeMutablePointer<addrinfo>?
-    hints.ai_socktype = SOCK_STREAM
-    guard getaddrinfo(host, nil, &hints, &list) == 0 else { return [] }
-    defer { freeaddrinfo(list) }
-    var result = Set<String>()
-    for info in sequence(first: list, next: { $0?.pointee.ai_next }) {
-        guard let info = info?.pointee else { break }
-        var name = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-        if getnameinfo(info.ai_addr, info.ai_addrlen, &name, socklen_t(name.count), nil, 0, NI_NUMERICHOST) == 0 {
-            result.insert(String(cString: name))
-        }
-    }
-    return result
 }
 
 func runScript() -> Never {
     let env = ProcessInfo.processInfo.environment
     let reason = env["reason"] ?? ""
     if reason == "attempt-reconnect" { say(HelperEvent.reconnecting.line) }
-    if let server = env["VPNGATEWAY"] { removeStaleRoute(to: server) }
+    if let server = env["VPNGATEWAY"] { fixServerRoute(to: server, renew: reason != "disconnect") }
 
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -73,7 +27,10 @@ func runScript() -> Never {
     process.waitUntilExit()
 
     if process.terminationStatus == 0 {
-        if reason == "connect" { say(HelperEvent.connected(ip: env["INTERNAL_IP4_ADDRESS"] ?? "", interface: env["TUNDEV"] ?? "-").line) }
+        if reason == "connect" {
+            if let servers = env["INTERNAL_IP4_DNS"], !servers.isEmpty { say(Network.dnsMark + servers) }
+            say(HelperEvent.connected(ip: env["INTERNAL_IP4_ADDRESS"] ?? "", interface: env["TUNDEV"] ?? "-").line)
+        }
         if reason == "reconnect" { say(HelperEvent.reconnected.line) }
     }
     exit(process.terminationStatus)
@@ -84,13 +41,15 @@ func connect() -> Never {
     guard let line = readLine(), let request = try? JSONDecoder().decode(ConnectRequest.self, from: Data(line.utf8))
     else { fail("The connection request is not valid.") }
     do { try request.validate() } catch { fail((error as? RequestError)?.message ?? "\(error)") }
-    addresses(of: ServerRoute.host(of: request.server)).forEach(removeStaleRoute)
+    addresses(of: ServerRoute.host(of: request.server)).forEach { fixServerRoute(to: $0, renew: false) }
+    let network = Network(request)
+    network.prepare()
 
     let process = Process(), input = Pipe(), output = Pipe()
     process.executableURL = folder.appendingPathComponent("bin/openconnect")
     process.arguments = request.openconnectArguments(script: "'\(executable.path)' script")
     var env = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C"]
-    if let routes = request.routes { env[Splitter.routesKey] = routes.joined(separator: " ") }
+    env.merge(Splitter.settings(for: request)) { $1 }
     process.environment = env
     process.standardInput = input
     process.standardOutput = output
@@ -128,12 +87,19 @@ func connect() -> Never {
     }
 
     // Read until openconnect closes its output, then collect the exit status.
+    var rest = Data()
     while true {
         let data = output.fileHandleForReading.availableData
         if data.isEmpty { break }
         _ = data.withUnsafeBytes { write(1, $0.baseAddress, $0.count) }
+        rest.append(data)
+        while let end = rest.firstIndex(of: 10) {
+            network.read(String(decoding: rest[rest.startIndex..<end], as: UTF8.self))
+            rest = Data(rest[(end + 1)...])
+        }
     }
     process.waitUntilExit()
+    network.finish()
     withExtendedLifetime(sources) {}
     exit(process.terminationStatus)
 }

@@ -1,4 +1,4 @@
-<img src="packaging/icon.png" width="128" alt="App icon: an O with a network cable wound around it">
+<img src="packaging/icon.png" width="128" alt="App icon: an O with two network cables wound around it">
 
 # OpenConnect for Mac
 
@@ -12,10 +12,14 @@ It connects to the VPNs that client supports: Cisco AnyConnect and ocserv, Forti
 </p>
 
 - **Profiles**: connect and disconnect each one from the menu bar, several at the same time.
-- **Splitter**: an on/off switch per profile. On: only the IPv4 addresses and networks you list go through the VPN, and DNS is not changed. Off: the VPN server decides.
+- **Splitter**: choose per profile what goes through the VPN. The list takes IPv4 addresses, networks and host names.
+  - *Server decides*: no splitter.
+  - *Only these*: only your list goes through the VPN, and the Mac's DNS settings are not changed.
+  - *All except these*: everything goes through the VPN except your list. The server must allow internet access. You choose whether DNS goes through the VPN too.
 - **Passwords** are kept in the macOS Keychain.
 - **Certificates**: an unknown server certificate is shown for you to approve, then pinned.
 - **Automatic reconnect** per profile (off by default): logs in again after a dropped connection, and also when the VPN looks connected but no traffic comes back. Off, it works like `openconnect` in a terminal.
+- **Idle connections** are kept open: when nothing arrives for a while, the app asks the server if it is still there.
 
 Login is by username and password. One-time codes, browser (SSO) login and client certificates are not supported yet.
 
@@ -47,6 +51,7 @@ Changing routes needs root, so the app has a small helper. This is what it can a
 - The helper, the OpenConnect client and its libraries are copied to `/Library/PrivilegedHelperTools/OpenConnect`, owned by root, so other programs cannot replace them.
 - One rule in `/etc/sudoers.d` lets your user start only this helper, only with the `connect` argument, without a password. **This means any program running as your user can also start a VPN connection through it.**
 - The helper checks every value again and never accepts scripts or extra OpenConnect options.
+- For host names that only the VPN's DNS server knows, the helper adds marked lines to `/etc/hosts` and removes them when the VPN goes down.
 - The VPN password goes through a pipe, never on a command line. Your username and the server address are visible in the process list.
 - The app contacts only your VPN server. It has no telemetry and no update check.
 
@@ -57,6 +62,7 @@ Changing routes needs root, so the app has a small helper. This is what it can a
 - `Sources/OpenConnect`: the app. `Sources/openconnect-helper`: the root helper. `Sources/OpenConnectCore`: shared checks, routes, splitter and log reading.
 - Profiles are in `~/Library/Application Support/OpenConnect/profiles.json`.
 - The icon is drawn in `Sources/OpenConnect/Glyph.swift`. After a change, run `packaging/make-icon.sh`.
+- Host names are looked up when the VPN connects. If an address changes later, connect again. Wildcards like `*.example.com` are not supported, and the splitter's list is IPv4 only.
 - With only the Command Line Tools, SwiftUI's `@State` does not build on the macOS 27 SDK, so views keep their state in `ObservableObject` classes.
 
 ## License

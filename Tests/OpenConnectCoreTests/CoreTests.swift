@@ -10,19 +10,38 @@ import Testing
     for bad in ["", "10.0.0", "10.0.0.256", "10.0.0.1/33", "10.0.0.1/0", "0.0.0.0/1", "a.b.c.d", "1.2.3.4/", "::1", "-1.2.3.4"] {
         #expect(Route(bad) == nil, "\(bad)")
     }
-    let list = Route.parseList("10.0.0.0/8, 10.20.30.0/24\n10.0.0.0/8 nope")
-    #expect(list.routes.map(\.description) == ["10.0.0.0/8", "10.20.30.0/24"])
-    #expect(list.invalid == ["nope"])
+    let wide = Route("192.168.0.0/16")!
+    #expect(wide.contains(Route("192.168.7.0/24")!) && wide.contains(wide))
+    #expect(!wide.contains(Route("192.0.0.0/8")!) && !wide.contains(Route("192.169.0.1")!))
 }
 
-let good = ConnectRequest(server: "192.0.2.10", username: "me", password: "x y'$", routes: ["10.20.30.0/24"])
+@Test func splitList() {
+    let list = SplitList("10.0.0.0/8, 10.20.30.0/24\n10.0.0.0/8 Git.Example.com git.example.com a-b.c1.io")
+    #expect(list.entries == ["10.0.0.0/8", "10.20.30.0/24", "git.example.com", "a-b.c1.io"])
+    #expect(list.invalid == [])
+    let bad = ["nope", "10.0.0.256", "10.0.0", "1.2.3.4/33", "*.example.com", "-a.com", "a-.com", "a..com", "a.com.", "a.com;id", "::1", "@1.1.1.1"]
+    #expect(SplitList(bad.joined(separator: " ")).invalid == bad)
+}
+
+@Test func hostsFile() {
+    let own = "127.0.0.1\tlocalhost\n10.9.9.9 x.example.com # OpenConnect notes\n10.1.1.1 y"
+    let one = HostsFile.adding([("10.0.0.1", "a.example.com"), ("10.0.0.2", "a.example.com")], pid: 11, to: own)
+    #expect(one == own + "\n10.0.0.1\ta.example.com\t# OpenConnect 11\n10.0.0.2\ta.example.com\t# OpenConnect 11\n")
+    let two = HostsFile.adding([("10.0.0.3", "b.example.com")], pid: 12, to: one)
+    #expect(HostsFile.removing(from: two) { $0 == 12 } == one)
+    #expect(HostsFile.removing(from: two) { _ in true } == own + "\n")
+    #expect(HostsFile.adding([], pid: 1, to: own) == own)
+}
+
+let good = ConnectRequest(server: "192.0.2.10", username: "me", password: "x y'$", split: .include, entries: ["10.20.30.0/24"])
 
 @Test func requestChecks() throws {
     try good.validate()
     let changes: [(inout ConnectRequest) -> Void] = [
         { $0.server = "--script=/tmp/x" }, { $0.server = "a b" }, { $0.server = "host\n" }, { $0.server = "" },
         { $0.username = "" }, { $0.username = "a\nb" }, { $0.password = "a\nb" }, { $0.password = "" },
-        { $0.group = "a\0" }, { $0.pin = "pin-sha256:short" }, { $0.routes = [] }, { $0.routes = ["1.2.3.4;id"] },
+        { $0.group = "a\0" }, { $0.pin = "pin-sha256:short" }, { $0.entries = [] }, { $0.entries = ["1.2.3.4;id"] },
+        { $0.entries = ["a.example.com b.example.com"] }, { $0.entries = [""] }, { $0.split = .exclude; $0.entries = ["x"] },
     ]
     for (i, change) in changes.enumerated() {
         var request = good
@@ -42,7 +61,7 @@ let good = ConnectRequest(server: "192.0.2.10", username: "me", password: "x y'$
     #expect(args.contains("--no-dtls"))
     #expect(args.suffix(2) == ["--", "192.0.2.10"])
     #expect(!args.contains { $0.contains(request.password) })
-    #expect(!args.contains("--force-dpd=15"))
+    #expect(args.contains("--force-dpd=30"))
     request.reconnect = true
     #expect(request.openconnectArguments(script: "S").contains("--force-dpd=15"))
 }
@@ -52,14 +71,38 @@ let good = ConnectRequest(server: "192.0.2.10", username: "me", password: "x y'$
                 "INTERNAL_IP4_NETMASK": "255.0.0.0", "INTERNAL_IP6_ADDRESS": "fe80::1", "CISCO_SPLIT_INC": "2",
                 "CISCO_SPLIT_INC_1_ADDR": "9.9.9.0", "CISCO_SPLIT_EXC": "1", "CISCO_DEF_DOMAIN": "x"]
     #expect(Splitter.environment(base) == base)
-    var on = base
-    on[Splitter.routesKey] = "10.20.30.0/24 10.0.0.5"
-    #expect(Splitter.environment(on) == [
-        Splitter.routesKey: "10.20.30.0/24 10.0.0.5", "TUNDEV": "utun9", "INTERNAL_IP4_ADDRESS": "10.1.1.2",
-        "CISCO_SPLIT_INC": "2",
+    var request = good
+    request.split = .off
+    #expect(Splitter.settings(for: request) == [:])
+
+    func result(_ request: ConnectRequest) -> [String: String] {
+        Splitter.environment(base.merging(Splitter.settings(for: request)) { $1 }).filter { !$0.key.hasPrefix("OPENCONNECT_") }
+    }
+    request.split = .include
+    request.entries = ["10.20.30.0/24", "10.0.0.5", "git.example.com"]
+    #expect(result(request) == [
+        "TUNDEV": "utun9", "INTERNAL_IP4_ADDRESS": "10.1.1.2", "CISCO_SPLIT_INC": "2",
         "CISCO_SPLIT_INC_0_ADDR": "10.20.30.0", "CISCO_SPLIT_INC_0_MASK": "255.255.255.0", "CISCO_SPLIT_INC_0_MASKLEN": "24",
         "CISCO_SPLIT_INC_1_ADDR": "10.0.0.5", "CISCO_SPLIT_INC_1_MASK": "255.255.255.255", "CISCO_SPLIT_INC_1_MASKLEN": "32",
     ])
+    request.entries = ["git.example.com"]
+    #expect(result(request) == ["TUNDEV": "utun9", "INTERNAL_IP4_ADDRESS": "10.1.1.2", "CISCO_SPLIT_INC": "0"])
+
+    request.split = .exclude
+    let withDNS = result(request)
+    #expect(withDNS["CISCO_SPLIT_INC"] == "8" && withDNS["CISCO_SPLIT_INC_7_ADDR"] == "128.0.0.0" && withDNS["CISCO_SPLIT_EXC"] == nil)
+    #expect(withDNS["INTERNAL_IP4_DNS"] == "8.8.8.8" && withDNS["CISCO_DEF_DOMAIN"] == "x" && withDNS["INTERNAL_IP6_ADDRESS"] == "fe80::1")
+    request.vpnDNS = false
+    #expect(result(request)["INTERNAL_IP4_DNS"] == nil && result(request)["CISCO_DEF_DOMAIN"] == nil)
+
+    // Together the parts are every address from 1.0.0.0 on, without overlap.
+    let parts = Splitter.everything.map { Route($0)! }
+    var next: UInt64 = 1 << 24
+    for part in parts {
+        #expect(UInt64(part.network) == next)
+        next += 1 << (32 - part.prefix)
+    }
+    #expect(next == 1 << 32)
 }
 
 @Test func events() {

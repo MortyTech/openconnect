@@ -30,10 +30,10 @@ final class DetailsModel: ObservableObject {
         if p.username.isEmpty { return "Enter a username." }
         if password.isEmpty && !hasPassword { return "Enter a password." }
         if !p.pin.isEmpty && !ConnectRequest.isValidPin(p.pin) { return "The fingerprint must look like pin-sha256:… (44 characters after the colon)." }
-        if p.splitEnabled {
-            let list = Route.parseList(p.routes)
-            if let bad = list.invalid.first { return "“\(bad)” is not an IPv4 address or network." }
-            if list.routes.isEmpty { return "The splitter needs at least one IP or network." }
+        if p.split != .off {
+            let list = SplitList(p.routes)
+            if let bad = list.invalid.first { return "“\(bad)” is not an IPv4 address, a network or a full host name." }
+            if p.split == .include, list.entries.isEmpty { return "The splitter needs at least one IP, network or host name." }
         }
         do { try p.request(password: password.isEmpty ? "saved" : password).validate() } catch {
             return (error as? RequestError)?.message
@@ -209,6 +209,15 @@ struct ProfilePane: View {
         .defaultScrollAnchor(.bottom)
     }
 
+    private var splitHelp: String {
+        switch model.draft.split {
+        case .off: "The VPN server decides what goes through the VPN, often everything."
+        case .include: "One IP, network or host name per line, like 10.20.30.0/24 or git.example.com. Everything else stays outside the VPN."
+        case .exclude: "These stay outside the VPN and everything else goes through it. The VPN server must allow internet access. "
+            + (model.draft.vpnDNS ? "Names are looked up by the VPN’s DNS server." : "Names are looked up by this Mac’s own DNS server, outside the VPN.")
+        }
+    }
+
     private var settings: some View {
         VStack(spacing: 0) {
             Form {
@@ -219,17 +228,23 @@ struct ProfilePane: View {
                     SecureField("Password", text: $model.password, prompt: Text(model.hasPassword ? "Saved in Keychain" : "Required"))
                 }
                 Section {
-                    Toggle("Splitter: only these IPs go through the VPN", isOn: $model.draft.splitEnabled)
+                    Picker("Through the VPN", selection: $model.draft.split) {
+                        Text("Server decides").tag(SplitMode.off)
+                        Text("Only these").tag(SplitMode.include)
+                        Text("All except these").tag(SplitMode.exclude)
+                    }
+                    .pickerStyle(.segmented)
                     TextEditor(text: $model.draft.routes)
                         .font(.system(.body, design: .monospaced))
                         .frame(height: 80)
-                        .disabled(!model.draft.splitEnabled)
-                        .opacity(model.draft.splitEnabled ? 1 : 0.4)
-                        .accessibilityLabel("IPs and networks for the splitter")
+                        .disabled(model.draft.split == .off)
+                        .opacity(model.draft.split == .off ? 0.4 : 1)
+                        .accessibilityLabel("IPs, networks and host names for the splitter")
+                    if model.draft.split == .exclude {
+                        Toggle("DNS through the VPN", isOn: $model.draft.vpnDNS)
+                    }
                 } footer: {
-                    Text(model.draft.splitEnabled
-                         ? "One IP or network per line, like 10.20.30.0/24."
-                         : "Off: the VPN server decides what goes through the VPN, often everything.")
+                    Text(splitHelp)
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section {

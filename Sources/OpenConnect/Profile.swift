@@ -13,8 +13,23 @@ struct Profile: Codable, Identifiable, Equatable {
     var dtls = false
     var splitEnabled = false
     var routes = ""
-    /// Optional, because profiles saved before 0.2.2 do not have it. Use `autoReconnect`.
+    // Optional, because profiles saved by earlier versions do not have them. Use the properties below.
     var reconnect: Bool?
+    var splitExclude: Bool?
+    var macDNS: Bool?
+
+    var split: SplitMode {
+        get { !splitEnabled ? .off : splitExclude == true ? .exclude : .include }
+        set {
+            splitEnabled = newValue != .off
+            splitExclude = newValue == .exclude ? true : nil
+        }
+    }
+
+    var vpnDNS: Bool {
+        get { macDNS != true }
+        set { macDNS = newValue ? nil : true }
+    }
 
     var autoReconnect: Bool {
         get { reconnect ?? false }
@@ -24,7 +39,7 @@ struct Profile: Codable, Identifiable, Equatable {
     func request(password: String) -> ConnectRequest {
         ConnectRequest(server: server, username: username, password: password, vpnProtocol: vpnProtocol,
                        group: group, pin: pin, dtls: dtls,
-                       routes: splitEnabled ? Route.parseList(routes).routes.map(\.description) : nil,
+                       split: split, entries: split == .off ? [] : SplitList(routes).entries, vpnDNS: vpnDNS,
                        reconnect: autoReconnect)
     }
 
