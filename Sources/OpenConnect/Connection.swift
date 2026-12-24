@@ -21,14 +21,25 @@ final class Connection: ObservableObject {
     private var attemptLog: [String] = []
     private var retries = 0
     private var retry: Task<Void, Never>?
+    private var interface = ""
+    private var watch = TunnelWatch()
+    private var watchTimer: Timer?
+    /// When the current try to get the connection back started.
+    private var reconnectingSince = Date.now
+    /// The helper was told to stop so that a new connection can start.
+    private var redialing = false
 
     func connect(_ request: ConnectRequest) {
         guard state == .off else { return }
         self.request = request
         retries = 0
         log = []
+        watch = TunnelWatch()
         set(.connecting)
         start()
+        watchTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkTunnel() }
+        }
     }
 
     func disconnect() {
@@ -42,12 +53,46 @@ final class Connection: ObservableObject {
 
     /// After sleep: do not wait for openconnect to notice that the old connection is dead.
     func wake() {
-        if state == .connected { try? input?.write(contentsOf: Data("reconnect\n".utf8)) }
+        guard state == .connected else { return }
+        watch.restart()
+        softReconnect()
+    }
+
+    private func softReconnect() { try? input?.write(contentsOf: Data("reconnect\n".utf8)) }
+
+    private func checkTunnel() {
+        switch state {
+        case .connected:
+            guard let counters = packetCounters(of: interface) else { return }
+            switch watch.check(received: counters.received, sent: counters.sent, now: .now) {
+            case .none: break
+            case .reconnect:
+                append("Traffic goes out but nothing comes back. Reconnecting.")
+                softReconnect()
+            case .redial: redial("Still nothing comes back. Connecting again.")
+            }
+        case .reconnecting where process != nil && Date.now.timeIntervalSince(reconnectingSince) > 45:
+            redial("Reconnecting takes too long. Connecting again.")
+        default: break
+        }
+    }
+
+    /// Ends this openconnect and logs in again: the same as Disconnect and Connect by hand.
+    private func redial(_ reason: String) {
+        guard !redialing, process != nil else { return }
+        append(reason)
+        redialing = true
+        set(.reconnecting)
+        try? input?.close()
+        input = nil
     }
 
     private func start() {
         guard let request, let json = try? JSONEncoder().encode(request) else { return }
         attemptLog = []
+        redialing = false
+        reconnectingSince = .now
+        watch.restart()
         let process = Process(), stdin = Pipe(), stdout = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
         process.arguments = ["-n", Helper.path, "connect"]
@@ -86,13 +131,16 @@ final class Connection: ObservableObject {
 
     private func received(_ line: String) {
         if let event = HelperEvent(line: line) {
-            guard state != .disconnecting else { return }
+            guard state != .disconnecting, !redialing else { return }
             switch event {
-            case .connected(let address):
+            case .connected(let address, let device):
                 ip = address
+                interface = device
                 retries = 0
                 set(.connected)
-            case .reconnecting: set(.reconnecting)
+            case .reconnecting:
+                if state != .reconnecting { reconnectingSince = .now }
+                set(.reconnecting)
             case .reconnected: set(.connected)
             }
             return
@@ -105,15 +153,18 @@ final class Connection: ObservableObject {
         process = nil
         input = nil
         if state == .disconnecting { return set(.off) }
+        if redialing { return start() }
 
         let failure = Failure(log: attemptLog)
         // A connection that was up and dropped is dialled again. A refused login or certificate is not.
-        if case .other = failure, state != .connecting, retries < 30 {
+        // There is no limit, because the network can be away for hours. Disconnect stops it.
+        if case .other = failure, state != .connecting {
             retries += 1
+            let delay = min(10 * retries, 60)
             set(.reconnecting)
-            append("Connection lost. Trying again in 10 seconds (\(retries) of 30).")
+            append("Connection lost. Trying again in \(delay) seconds.")
             retry = Task {
-                try? await Task.sleep(for: .seconds(10))
+                try? await Task.sleep(for: .seconds(delay))
                 if !Task.isCancelled { start() }
             }
             return
@@ -131,6 +182,8 @@ final class Connection: ObservableObject {
         if new == .off {
             ip = ""
             request = nil
+            watchTimer?.invalidate()
+            watchTimer = nil
         }
         state = new
         onChange()

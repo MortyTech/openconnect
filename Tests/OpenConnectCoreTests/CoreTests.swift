@@ -60,7 +60,7 @@ let good = ConnectRequest(server: "192.0.2.10", username: "me", password: "x y'$
 }
 
 @Test func events() {
-    for event in [HelperEvent.connected(ip: "10.1.1.2"), .reconnecting, .reconnected] {
+    for event in [HelperEvent.connected(ip: "10.1.1.2", interface: "utun9"), .connected(ip: "", interface: "utun9"), .reconnecting, .reconnected] {
         #expect(HelperEvent(line: event.line) == event)
     }
     #expect(HelperEvent(line: "Connected to 1.2.3.4") == nil)
@@ -68,6 +68,7 @@ let good = ConnectRequest(server: "192.0.2.10", username: "me", password: "x y'$
 
 @Test func failures() {
     #expect(Failure(log: ["Login failed.", "x"]) == .login)
+    #expect(Failure(log: ["SSL read error", "Failed to complete authentication"]) == .other("Failed to complete authentication"))
     let pin = "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
     let end = ["Failed to open HTTPS connection to 10.0.0.1", "Failed to complete authentication"]
     #expect(Failure(log: ["Certificate from VPN server \"10.0.0.1\" failed verification.", "    --servercert \(pin)"] + end)
@@ -76,4 +77,40 @@ let good = ConnectRequest(server: "192.0.2.10", username: "me", password: "x y'$
         == .changedCertificate(pin: pin))
     #expect(Failure(log: ["Failed to connect to host 10.0.0.1"] + end) == .other("Failed to connect to host 10.0.0.1"))
     #expect(Failure(log: ["no route to host", ""]) == .other("no route to host"))
+}
+
+/// Feeds the watch every 5 seconds and returns when it acted.
+private func actions(_ watch: inout TunnelWatch, seconds: Int, _ counters: (Int) -> (UInt32, UInt32)) -> [String] {
+    var result: [String] = []
+    for t in stride(from: 0, through: seconds, by: 5) {
+        let (received, sent) = counters(t)
+        let action = watch.check(received: received, sent: sent, now: Date(timeIntervalSince1970: Double(t)))
+        if action != .none { result.append("\(t) \(action)") }
+    }
+    return result
+}
+
+@Test func watchIgnoresHealthyTunnels() {
+    var watch = TunnelWatch()
+    #expect(actions(&watch, seconds: 3600) { _ in (7, 9) } == []) // idle
+    watch.restart()
+    #expect(actions(&watch, seconds: 3600) { t in (UInt32(t / 15), UInt32(t)) } == []) // answers come back
+    watch.restart()
+    #expect(actions(&watch, seconds: 3600) { t in (7, UInt32(min(t, 4))) } == []) // a few lost packets
+    watch.restart()
+    #expect(actions(&watch, seconds: 60) { t in (UInt32(t), UInt32.max &+ UInt32(t)) } == []) // counter wraps
+}
+
+@Test func watchFindsDeadTunnels() {
+    var watch = TunnelWatch()
+    // Soft reconnect first, then new logins with growing waits.
+    #expect(actions(&watch, seconds: 330) { t in (7, UInt32(t)) } == ["25 reconnect", "50 redial", "95 redial", "180 redial"])
+    // Traffic is back: the next problem starts with the soft way again.
+    watch.restart()
+    #expect(actions(&watch, seconds: 40) { t in (t < 10 ? 7 : 8, UInt32(t)) } == ["35 reconnect"])
+}
+
+@Test func countersOfAnInterface() {
+    #expect(packetCounters(of: "lo0") != nil)
+    #expect(packetCounters(of: "nope9") == nil)
 }

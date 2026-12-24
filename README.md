@@ -15,7 +15,7 @@ It connects to the VPNs that client supports: Cisco AnyConnect and ocserv, Forti
 - **Splitter**: an on/off switch per profile. On: only the IPv4 addresses and networks you list go through the VPN, and DNS is not changed. Off: the VPN server decides.
 - **Passwords** are kept in the macOS Keychain.
 - **Certificates**: an unknown server certificate is shown for you to approve, then pinned.
-- **Reconnects** after a dropped connection.
+- **Reconnects** after a dropped connection, and also when the VPN looks connected but no traffic comes back.
 
 Login is by username and password. One-time codes, browser (SSO) login and client certificates are not supported yet.
 

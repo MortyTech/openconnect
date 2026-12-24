@@ -71,8 +71,9 @@ public struct ConnectRequest: Codable {
         }
     }
 
+    /// --force-dpd: ask the server every 15 seconds if it is still there, also when it does not request that.
     public func openconnectArguments(script: String) -> [String] {
-        var args = ["--non-inter", "--passwd-on-stdin", "--protocol=\(vpnProtocol.rawValue)",
+        var args = ["--non-inter", "--passwd-on-stdin", "--force-dpd=15", "--protocol=\(vpnProtocol.rawValue)",
                     "--user=\(username)", "--script=\(script)"]
         if !group.isEmpty { args.append("--authgroup=\(group)") }
         if !pin.isEmpty { args.append("--servercert=\(pin)") }

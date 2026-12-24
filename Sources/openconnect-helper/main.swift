@@ -32,7 +32,7 @@ func runScript() -> Never {
     process.waitUntilExit()
 
     if process.terminationStatus == 0 {
-        if reason == "connect" { say(HelperEvent.connected(ip: env["INTERNAL_IP4_ADDRESS"] ?? "").line) }
+        if reason == "connect" { say(HelperEvent.connected(ip: env["INTERNAL_IP4_ADDRESS"] ?? "", interface: env["TUNDEV"] ?? "-").line) }
         if reason == "reconnect" { say(HelperEvent.reconnected.line) }
     }
     exit(process.terminationStatus)
