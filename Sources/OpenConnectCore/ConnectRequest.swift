@@ -1,0 +1,82 @@
+import Foundation
+
+public enum VPNProtocol: String, Codable, CaseIterable {
+    case anyconnect, nc, gp, pulse, f5, fortinet, array
+
+    public var title: String {
+        switch self {
+        case .anyconnect: "Cisco AnyConnect / ocserv"
+        case .nc: "Juniper Network Connect"
+        case .gp: "Palo Alto GlobalProtect"
+        case .pulse: "Pulse Connect Secure"
+        case .f5: "F5 BIG-IP"
+        case .fortinet: "Fortinet"
+        case .array: "Array Networks"
+        }
+    }
+}
+
+public struct RequestError: Error, Equatable {
+    public let message: String
+}
+
+/// What the app sends to the root helper. The helper runs without asking for a password,
+/// so every value is checked here again before it becomes an openconnect argument.
+public struct ConnectRequest: Codable {
+    public var server: String
+    public var username: String
+    public var password: String
+    public var vpnProtocol: VPNProtocol
+    public var group: String
+    public var pin: String
+    public var dtls: Bool
+    /// nil: splitter off, the VPN server decides what is routed.
+    public var routes: [String]?
+
+    public init(server: String, username: String, password: String, vpnProtocol: VPNProtocol = .anyconnect,
+                group: String = "", pin: String = "", dtls: Bool = false, routes: [String]? = nil) {
+        self.server = server
+        self.username = username
+        self.password = password
+        self.vpnProtocol = vpnProtocol
+        self.group = group
+        self.pin = pin
+        self.dtls = dtls
+        self.routes = routes
+    }
+
+    public static func isValidServer(_ s: String) -> Bool {
+        s.range(of: #"\A(https://)?[A-Za-z0-9][A-Za-z0-9.-]*(:[0-9]{1,5})?(/[A-Za-z0-9._~%/-]*)?\z"#,
+                options: .regularExpression) != nil
+    }
+
+    public static func isValidPin(_ s: String) -> Bool {
+        s.range(of: #"\Apin-sha256:[A-Za-z0-9+/]{43}=\z"#, options: .regularExpression) != nil
+    }
+
+    static func isPlainText(_ s: String) -> Bool {
+        !s.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+    }
+
+    public func validate() throws {
+        guard Self.isValidServer(server) else { throw RequestError(message: "The server address is not valid.") }
+        guard !username.isEmpty, Self.isPlainText(username) else { throw RequestError(message: "The username is not valid.") }
+        guard !password.isEmpty, Self.isPlainText(password) else { throw RequestError(message: "The password is not valid.") }
+        guard Self.isPlainText(group) else { throw RequestError(message: "The group is not valid.") }
+        guard pin.isEmpty || Self.isValidPin(pin) else { throw RequestError(message: "The certificate fingerprint is not valid.") }
+        if let routes {
+            guard !routes.isEmpty, routes.allSatisfy({ Route($0) != nil }) else {
+                throw RequestError(message: "The splitter needs at least one valid IP or network.")
+            }
+        }
+    }
+
+    public func openconnectArguments(script: String) -> [String] {
+        var args = ["--non-inter", "--passwd-on-stdin", "--protocol=\(vpnProtocol.rawValue)",
+                    "--user=\(username)", "--script=\(script)"]
+        if !group.isEmpty { args.append("--authgroup=\(group)") }
+        if !pin.isEmpty { args.append("--servercert=\(pin)") }
+        if !dtls { args.append("--no-dtls") }
+        return args + ["--", server]
+    }
+}

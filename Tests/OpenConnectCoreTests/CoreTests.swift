@@ -1,0 +1,79 @@
+import Foundation
+import Testing
+@testable import OpenConnectCore
+
+@Test func routes() {
+    #expect(Route("10.20.30.0/24")?.description == "10.20.30.0/24")
+    #expect(Route("10.20.30.77/24")?.description == "10.20.30.0/24")
+    #expect(Route("10.20.30.0/24")?.netmask == "255.255.255.0")
+    #expect(Route("10.0.0.5")?.description == "10.0.0.5/32")
+    for bad in ["", "10.0.0", "10.0.0.256", "10.0.0.1/33", "10.0.0.1/0", "0.0.0.0/1", "a.b.c.d", "1.2.3.4/", "::1", "-1.2.3.4"] {
+        #expect(Route(bad) == nil, "\(bad)")
+    }
+    let list = Route.parseList("10.0.0.0/8, 10.20.30.0/24\n10.0.0.0/8 nope")
+    #expect(list.routes.map(\.description) == ["10.0.0.0/8", "10.20.30.0/24"])
+    #expect(list.invalid == ["nope"])
+}
+
+let good = ConnectRequest(server: "192.0.2.10", username: "me", password: "x y'$", routes: ["10.20.30.0/24"])
+
+@Test func requestChecks() throws {
+    try good.validate()
+    let changes: [(inout ConnectRequest) -> Void] = [
+        { $0.server = "--script=/tmp/x" }, { $0.server = "a b" }, { $0.server = "host\n" }, { $0.server = "" },
+        { $0.username = "" }, { $0.username = "a\nb" }, { $0.password = "a\nb" }, { $0.password = "" },
+        { $0.group = "a\0" }, { $0.pin = "pin-sha256:short" }, { $0.routes = [] }, { $0.routes = ["1.2.3.4;id"] },
+    ]
+    for (i, change) in changes.enumerated() {
+        var request = good
+        change(&request)
+        #expect(throws: RequestError.self, "change \(i)") { try request.validate() }
+    }
+    for server in ["vpn.example.com", "https://vpn.example.com:8443/group", "10.0.0.1:443"] {
+        #expect(ConnectRequest.isValidServer(server))
+    }
+}
+
+@Test func arguments() {
+    var request = good
+    request.username = "--script=evil"
+    let args = request.openconnectArguments(script: "S")
+    #expect(args.contains("--user=--script=evil"))
+    #expect(args.contains("--no-dtls"))
+    #expect(args.suffix(2) == ["--", "192.0.2.10"])
+    #expect(!args.contains { $0.contains(request.password) })
+}
+
+@Test func splitter() {
+    let base = ["TUNDEV": "utun9", "INTERNAL_IP4_ADDRESS": "10.1.1.2", "INTERNAL_IP4_DNS": "8.8.8.8",
+                "INTERNAL_IP4_NETMASK": "255.0.0.0", "INTERNAL_IP6_ADDRESS": "fe80::1", "CISCO_SPLIT_INC": "2",
+                "CISCO_SPLIT_INC_1_ADDR": "9.9.9.0", "CISCO_SPLIT_EXC": "1", "CISCO_DEF_DOMAIN": "x"]
+    #expect(Splitter.environment(base) == base)
+    var on = base
+    on[Splitter.routesKey] = "10.20.30.0/24 10.0.0.5"
+    #expect(Splitter.environment(on) == [
+        Splitter.routesKey: "10.20.30.0/24 10.0.0.5", "TUNDEV": "utun9", "INTERNAL_IP4_ADDRESS": "10.1.1.2",
+        "CISCO_SPLIT_INC": "2",
+        "CISCO_SPLIT_INC_0_ADDR": "10.20.30.0", "CISCO_SPLIT_INC_0_MASK": "255.255.255.0", "CISCO_SPLIT_INC_0_MASKLEN": "24",
+        "CISCO_SPLIT_INC_1_ADDR": "10.0.0.5", "CISCO_SPLIT_INC_1_MASK": "255.255.255.255", "CISCO_SPLIT_INC_1_MASKLEN": "32",
+    ])
+}
+
+@Test func events() {
+    for event in [HelperEvent.connected(ip: "10.1.1.2"), .reconnecting, .reconnected] {
+        #expect(HelperEvent(line: event.line) == event)
+    }
+    #expect(HelperEvent(line: "Connected to 1.2.3.4") == nil)
+}
+
+@Test func failures() {
+    #expect(Failure(log: ["Login failed.", "x"]) == .login)
+    let pin = "pin-sha256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+    let end = ["Failed to open HTTPS connection to 10.0.0.1", "Failed to complete authentication"]
+    #expect(Failure(log: ["Certificate from VPN server \"10.0.0.1\" failed verification.", "    --servercert \(pin)"] + end)
+        == .untrustedCertificate(pin: pin))
+    #expect(Failure(log: ["None of the 1 fingerprint(s) specified via --servercert match server's certificate: \(pin)"] + end)
+        == .changedCertificate(pin: pin))
+    #expect(Failure(log: ["Failed to connect to host 10.0.0.1"] + end) == .other("Failed to connect to host 10.0.0.1"))
+    #expect(Failure(log: ["no route to host", ""]) == .other("no route to host"))
+}

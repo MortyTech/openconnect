@@ -1,0 +1,100 @@
+import Foundation
+import OpenConnectCore
+import Security
+
+struct Profile: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name = ""
+    var server = ""
+    var username = ""
+    var vpnProtocol = VPNProtocol.anyconnect
+    var group = ""
+    var pin = ""
+    var dtls = false
+    var splitEnabled = false
+    var routes = ""
+
+    func request(password: String) -> ConnectRequest {
+        ConnectRequest(server: server, username: username, password: password, vpnProtocol: vpnProtocol,
+                       group: group, pin: pin, dtls: dtls,
+                       routes: splitEnabled ? Route.parseList(routes).routes.map(\.description) : nil)
+    }
+
+    func trimmed() -> Profile {
+        var p = self
+        for key in [\Profile.name, \.server, \.username, \.group, \.pin] {
+            p[keyPath: key] = p[keyPath: key].trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return p
+    }
+}
+
+@MainActor
+final class ProfileStore: ObservableObject {
+    @Published private(set) var profiles: [Profile] = []
+    private let file = URL.applicationSupportDirectory.appending(path: "OpenConnect/profiles.json")
+
+    init() throws {
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        profiles = try JSONDecoder().decode([Profile].self, from: Data(contentsOf: file))
+    }
+
+    func save(_ profile: Profile) throws {
+        var list = profiles
+        if let i = list.firstIndex(where: { $0.id == profile.id }) { list[i] = profile } else { list.append(profile) }
+        try write(list)
+    }
+
+    func delete(_ id: UUID) throws {
+        try write(profiles.filter { $0.id != id })
+        try Keychain.set(nil, for: id)
+    }
+
+    private func write(_ list: [Profile]) throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(list).write(to: file, options: .atomic)
+        profiles = list
+    }
+}
+
+enum Keychain {
+    struct Failure: LocalizedError {
+        let status: OSStatus
+        var errorDescription: String? {
+            "Keychain: " + (SecCopyErrorMessageString(status, nil) as String? ?? "error \(status)")
+        }
+    }
+
+    private static func query(_ id: UUID) -> [CFString: Any] {
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: "OpenConnect", kSecAttrAccount: id.uuidString]
+    }
+
+    static func password(for id: UUID) throws -> String? {
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query(id).merging([kSecReturnData: true]) { $1 } as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data else { throw Failure(status: status) }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func exists(_ id: UUID) -> Bool {
+        SecItemCopyMatching(query(id) as CFDictionary, nil) == errSecSuccess
+    }
+
+    /// nil removes the password.
+    static func set(_ password: String?, for id: UUID) throws {
+        guard let password else {
+            let status = SecItemDelete(query(id) as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(status: status) }
+            return
+        }
+        let value = [kSecValueData: Data(password.utf8)] as [CFString: Any]
+        var status = SecItemUpdate(query(id) as CFDictionary, value as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(query(id).merging(value) { $1 } as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { throw Failure(status: status) }
+    }
+}

@@ -1,0 +1,61 @@
+<img src="packaging/icon.png" width="128" alt="App icon: an O with a network cable wound around it">
+
+# OpenConnect for Mac
+
+An unofficial, native macOS menu bar app for the [OpenConnect](https://www.infradead.org/openconnect/) command line client, with profiles and built-in split tunnelling. No terminal window to keep open.
+
+It connects to the VPNs that client supports: Cisco AnyConnect and ocserv, Fortinet, Palo Alto GlobalProtect, Pulse and Juniper, F5 and Array Networks.
+
+- **Profiles**: connect and disconnect each one from the menu bar, several at the same time.
+- **Splitter**: an on/off switch per profile. On: only the IPv4 addresses and networks you list go through the VPN, and DNS is not changed. Off: the VPN server decides.
+- **Passwords** are kept in the macOS Keychain.
+- **Certificates**: an unknown server certificate is shown for you to approve, then pinned.
+- **Reconnects** after a dropped connection.
+
+Login is by username and password. One-time codes, browser (SSO) login and client certificates are not supported yet.
+
+## Install
+
+Download the DMG from [Releases](https://github.com/MortyTech/openconnect/releases) and drag OpenConnect to Applications. It needs an Apple Silicon Mac with macOS 15 or later. Nothing else has to be installed.
+
+The app is not notarized by Apple, so macOS blocks it the first time. Open it once, then go to System Settings → Privacy & Security and click **Open Anyway**.
+
+On the first connect, macOS asks for an admin password once to install the network helper. It asks again after an update.
+
+### Build it yourself
+
+You need [Homebrew](https://brew.sh) and the Xcode Command Line Tools (`xcode-select --install`).
+
+```sh
+brew install openconnect
+./build.sh install
+```
+
+A build made on your Mac needs the same macOS version or later.
+
+To remove the app, run `packaging/uninstall.sh`.
+
+## Security
+
+Changing routes needs root, so the app has a small helper. This is what it can and cannot do:
+
+- The helper, the OpenConnect client and its libraries are copied to `/Library/PrivilegedHelperTools/OpenConnect`, owned by root, so other programs cannot replace them.
+- One rule in `/etc/sudoers.d` lets your user start only this helper, only with the `connect` argument, without a password. **This means any program running as your user can also start a VPN connection through it.**
+- The helper checks every value again and never accepts scripts or extra OpenConnect options.
+- The VPN password goes through a pipe, never on a command line. Your username and the server address are visible in the process list.
+- The app contacts only your VPN server. It has no telemetry and no update check.
+
+## Development
+
+- Tests: `swift test`. App only: `./build.sh`. DMG: `./build.sh dmg`.
+- Release: push a tag like `v1.2.3`. GitHub Actions builds the DMG and attaches it to a release.
+- `Sources/OpenConnect`: the app. `Sources/openconnect-helper`: the root helper. `Sources/OpenConnectCore`: shared checks, routes, splitter and log reading.
+- Profiles are in `~/Library/Application Support/OpenConnect/profiles.json`.
+- The icon is drawn in `Sources/OpenConnect/Glyph.swift`. After a change, run `packaging/make-icon.sh`.
+- With only the Command Line Tools, SwiftUI's `@State` does not build on the macOS 27 SDK, so views keep their state in `ObservableObject` classes.
+
+## License
+
+This app's own code is under the [MIT License](LICENSE). The built app also contains the OpenConnect client (LGPL 2.1), vpnc-script (GPL 2 or later) and their libraries from Homebrew, under their own licenses. License texts and source links are in `OpenConnect.app/Contents/Resources/Licenses`.
+
+This project is not affiliated with the OpenConnect project or any VPN vendor.
