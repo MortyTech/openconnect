@@ -6,9 +6,10 @@ import OpenConnectCore
 final class Network {
     private let request: ConnectRequest, list: SplitList
     private let queue = DispatchQueue(label: "network")
-    private var savedDNS: [String: [String]] = [:]
     private var vpnDNS: [String] = []
     private var finished = false
+    /// vpnc-script changes the Mac's DNS servers.
+    private var changesDNS: Bool { request.split == .off || request.split == .exclude && request.vpnDNS }
     // Exceptions: the routes that were added, the router they lead to, and the addresses found so far.
     private var exceptions: [Route] = []
     private var router = ""
@@ -21,8 +22,8 @@ final class Network {
 
     /// Before openconnect starts.
     func prepare() {
-        editHosts { HostsFile.removing(from: $0) { kill($0, 0) != 0 } } // left by a helper that was killed
-        if request.split != .include { savedDNS = manualDNS() }
+        editHosts { HostsFile.removing(from: $0) { !isAlive($0) } } // left by a helper that was killed
+        if changesDNS { editDNSState { $0.join(pid: getpid(), current: manualDNS(), isAlive: isAlive) } }
         if request.split == .exclude { found = lookUp(list.hosts) { addresses(of: $0, family: AF_INET) } }
     }
 
@@ -30,7 +31,10 @@ final class Network {
     func read(_ line: String) {
         if line.hasPrefix(Self.dnsMark) {
             let servers = line.dropFirst(Self.dnsMark.count).split(separator: " ").map(String.init).filter { Route($0) != nil }
-            queue.async { self.vpnDNS = servers }
+            queue.async {
+                self.vpnDNS = servers
+                if self.changesDNS { editDNSState { $0.connected(pid: getpid(), servers: servers, current: manualDNS()) } }
+            }
         }
         guard let event = HelperEvent(line: line) else { return }
         switch (request.split, event) {
@@ -113,12 +117,11 @@ final class Network {
             finished = true
             removeExceptions()
             editHosts { HostsFile.removing(from: $0) { $0 == getpid() } }
-            guard !savedDNS.isEmpty else { return }
-            let now = manualDNS()
-            for (service, servers) in savedDNS {
-                // Only what vpnc-script did: a change made by the user in the meantime stays.
-                guard let current = now[service], current != servers, current.isEmpty || current == vpnDNS else { continue }
-                run("/usr/sbin/networksetup", ["-setdnsservers", service] + (servers.isEmpty ? ["Empty"] : servers))
+            guard changesDNS else { return }
+            editDNSState { state in
+                for (service, servers) in state.leave(pid: getpid(), current: manualDNS(), isAlive: isAlive) {
+                    run("/usr/sbin/networksetup", ["-setdnsservers", service] + (servers.isEmpty ? ["Empty"] : servers))
+                }
             }
         }
     }

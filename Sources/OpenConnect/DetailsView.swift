@@ -1,5 +1,4 @@
 import OpenConnectCore
-import ServiceManagement
 import SwiftUI
 
 @MainActor
@@ -11,7 +10,6 @@ final class DetailsModel: ObservableObject {
     @Published var password = ""
     @Published private(set) var hasPassword = false
     @Published var showLog = false
-    @Published private(set) var openAtLogin = SMAppService.mainApp.status == .enabled
 
     init(vpn: VPNManager) {
         self.vpn = vpn
@@ -47,6 +45,11 @@ final class DetailsModel: ObservableObject {
     }
 
     func open(_ id: UUID) { select(id) }
+
+    /// The fingerprint was saved outside this form. Without this, the next Save would remove it again.
+    func trusted(_ profile: Profile) {
+        if draft.id == profile.id { draft.pin = profile.pin }
+    }
 
     func add() {
         guard canLeave() else { return }
@@ -91,13 +94,6 @@ final class DetailsModel: ObservableObject {
 
     func discard() { load(isNew ? vpn.store.profiles.first?.id : selection) }
 
-    func setOpenAtLogin(_ on: Bool) {
-        do { try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() } catch {
-            alert("The login item was not changed", error.localizedDescription)
-        }
-        openAtLogin = SMAppService.mainApp.status == .enabled
-    }
-
     private func load(_ id: UUID?) {
         password = ""
         selection = id
@@ -105,6 +101,9 @@ final class DetailsModel: ObservableObject {
         hasPassword = id.map(Keychain.exists) ?? false
     }
 }
+
+/// The same below the profile list and below the settings, so their dividers are in one line.
+private let footerHeight: CGFloat = 46
 
 struct DetailsView: View {
     @ObservedObject var model: DetailsModel
@@ -134,6 +133,7 @@ struct DetailsView: View {
                 if model.isNew { Text("New Profile").italic().tag(model.draft.id) }
             }
             .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
             Divider()
             HStack {
                 Button { model.add() } label: { Image(systemName: "plus").frame(width: 20, height: 20) }
@@ -144,15 +144,10 @@ struct DetailsView: View {
                 Spacer()
             }
             .buttonStyle(.borderless)
-            .padding(8)
-            Toggle("Open at login", isOn: Binding(get: { model.openAtLogin }, set: model.setOpenAtLogin))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding([.horizontal, .bottom], 10)
-            Text("Version \(Helper.appVersion)")
-                .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding([.horizontal, .bottom], 10)
+            .padding(.horizontal, 8)
+            .frame(height: footerHeight)
         }
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 
@@ -279,7 +274,8 @@ struct ProfilePane: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(!model.isChanged || model.problem != nil)
             }
-            .padding(12)
+            .padding(.horizontal, 12)
+            .frame(height: footerHeight)
         }
     }
 }

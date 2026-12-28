@@ -39,9 +39,11 @@ final class Connection: ObservableObject {
         start()
         // Without automatic reconnect only openconnect itself tries to resume, as in a terminal.
         guard request.reconnect else { return }
-        watchTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkTunnel() }
         }
+        RunLoop.main.add(timer, forMode: .common) // also while an alert is open
+        watchTimer = timer
     }
 
     func disconnect() {

@@ -6,6 +6,8 @@ final class VPNManager {
     let store: ProfileStore
     var onChange: () -> Void = {}
     var onNeedsPassword: (Profile) -> Void = { _ in }
+    /// The user trusted a server certificate; the profile was saved with its fingerprint.
+    var onTrusted: (Profile) -> Void = { _ in }
     private var connections: [UUID: Connection] = [:]
     private var installing = false
 
@@ -15,7 +17,7 @@ final class VPNManager {
         if let existing = connections[id] { return existing }
         let connection = Connection()
         connection.onChange = { [weak self] in self?.onChange() }
-        connection.onFailure = { [weak self] in self?.failed(id, $0) }
+        connection.onFailure = { [weak self] failure in Self.later { self?.failed(id, failure) } }
         connections[id] = connection
         return connection
     }
@@ -39,12 +41,22 @@ final class VPNManager {
         Task {
             let error = await Helper.install()
             installing = false
-            if let error { alert("The network helper was not installed", error) } else { connection(id).connect(request) }
+            if let error {
+                Self.later { alert("The network helper was not installed", error) }
+            } else {
+                connection(id).connect(request)
+            }
         }
     }
 
     func disconnectAll() { connections.values.forEach { if $0.state != .off { $0.disconnect() } } }
     func wake() { connections.values.forEach { $0.wake() } }
+
+    /// For alerts that do not come from a click. An alert opened inside a main queue block stops that queue,
+    /// and with it all other connections, until it is closed. The run loop shows them one after another.
+    private static func later(_ show: @escaping @MainActor () -> Void) {
+        RunLoop.main.perform { MainActor.assumeIsolated { show() } }
+    }
 
     private func failed(_ id: UUID, _ failure: Failure) {
         guard var profile = store.profiles.first(where: { $0.id == id }) else { return }
@@ -64,6 +76,7 @@ final class VPNManager {
                 alert(title, error.localizedDescription)
                 return
             }
+            onTrusted(profile)
             connect(id)
         }
     }

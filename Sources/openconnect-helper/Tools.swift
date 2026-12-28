@@ -107,11 +107,31 @@ func manualDNS() -> [String: [String]] {
     return result
 }
 
+func isAlive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
+
+/// Holds the lock until the caller closes the result, so only one helper at a time makes changes.
+private func lock(_ name: String) -> Int32 {
+    let file = open("/var/run/openconnect-\(name).lock", O_CREAT | O_RDWR, 0o600)
+    flock(file, LOCK_EX)
+    return file
+}
+
+/// Changes the DNS record that all helpers share. It is in /var/run, which is emptied when the Mac starts.
+func editDNSState(_ change: (inout DNSState) -> Void) {
+    let lock = lock("dns")
+    defer { close(lock) }
+    let file = URL(fileURLWithPath: "/var/run/openconnect-dns.json")
+    var state = (try? JSONDecoder().decode(DNSState.self, from: Data(contentsOf: file))) ?? DNSState()
+    change(&state)
+    do { try JSONEncoder().encode(state).write(to: file, options: .atomic) } catch {
+        say("The DNS settings were not recorded: \(error.localizedDescription)")
+    }
+}
+
 /// Changes /etc/hosts, one helper at a time.
 func editHosts(_ change: (String) -> String) {
-    let lock = open("/var/run/openconnect-hosts.lock", O_CREAT | O_RDWR, 0o600)
+    let lock = lock("hosts")
     defer { close(lock) }
-    flock(lock, LOCK_EX)
     guard let old = try? String(contentsOfFile: "/etc/hosts", encoding: .utf8) else { return }
     let new = change(old)
     guard new != old else { return }

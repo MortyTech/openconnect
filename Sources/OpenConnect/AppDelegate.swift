@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 @MainActor
@@ -19,10 +20,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             self?.showDetails()
             self?.details?.open(profile.id)
         }
+        vpn.onTrusted = { [weak self] in self?.details?.trusted($0) }
         NSApp.mainMenu = editMenu()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.menu = NSMenu()
         statusItem.menu?.autoenablesItems = false
+        statusItem.menu?.delegate = self
         refresh()
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.vpn.wake() }
@@ -81,6 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             item.isEnabled = state != .disconnecting
         }
         if !vpn.store.profiles.isEmpty { menu.addItem(.separator()) }
+        add("Open at Login", #selector(toggleOpenAtLogin), to: menu).state = SMAppService.mainApp.status == .enabled ? .on : .off
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Version \(Helper.appVersion)", action: nil, keyEquivalent: "").isEnabled = false
         menu.addItem(withTitle: "Quit OpenConnect", action: #selector(NSApplication.terminate), keyEquivalent: "q")
     }
@@ -97,6 +102,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if vpn.connection(id).state == .off { vpn.connect(id) } else { vpn.connection(id).disconnect() }
     }
 
+    /// The login item can also be changed in System Settings, so it is read again each time the menu opens.
+    func menuNeedsUpdate(_: NSMenu) { refresh() }
+
+    @objc private func toggleOpenAtLogin() {
+        let item = SMAppService.mainApp
+        do { try item.status == .enabled ? item.unregister() : item.register() } catch {
+            alert("The login item was not changed", error.localizedDescription)
+        }
+    }
+
     @objc private func disconnectAll() { vpn.disconnectAll() }
 
     @objc private func showDetails() {
@@ -104,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let model = DetailsModel(vpn: vpn)
             let new = NSWindow(contentViewController: NSHostingController(rootView: DetailsView(model: model, store: vpn.store)))
             new.title = "OpenConnect"
+            new.subtitle = "Version \(Helper.appVersion)"
             new.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             new.isReleasedWhenClosed = false
             new.setContentSize(NSSize(width: 740, height: 640))

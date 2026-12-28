@@ -33,6 +33,39 @@ import Testing
     #expect(HostsFile.adding([], pid: 1, to: own) == own)
 }
 
+@Test func dnsOfSeveralVPNs() {
+    let own = ["Wi-Fi": ["9.9.9.9"], "LAN": []], cleared = ["Wi-Fi": [String](), "LAN": []]
+    let a = ["Wi-Fi": ["10.1.0.1"], "LAN": []], b = ["Wi-Fi": ["10.2.0.1"], "LAN": []]
+    var both = DNSState()
+    both.join(pid: 1, current: own) { _ in true }
+    both.connected(pid: 1, servers: ["10.1.0.1"], current: a)
+    both.join(pid: 2, current: a) { _ in true }
+    both.connected(pid: 2, servers: ["10.2.0.1"], current: b)
+
+    // In both orders: the VPN that is still up keeps its servers, then the user's own come back.
+    for (first, second, rest) in [(Int32(1), Int32(2), b), (2, 1, a)] {
+        var state = both
+        #expect(state.leave(pid: first, current: cleared) { _ in true } == ["Wi-Fi": rest["Wi-Fi"]!])
+        #expect(state.leave(pid: second, current: cleared) { _ in true } == ["Wi-Fi": ["9.9.9.9"]])
+        #expect(state.holders.isEmpty)
+    }
+    // Both helpers were killed and the last servers are still set.
+    var killed = both
+    killed.join(pid: 3, current: b) { $0 == 3 }
+    #expect(killed.holders.map(\.pid) == [3])
+    #expect(killed.leave(pid: 3, current: cleared) { _ in false } == ["Wi-Fi": ["9.9.9.9"]])
+    // A change made by the user stays, and is what the next VPN brings back.
+    var changed = both
+    #expect(changed.leave(pid: 2, current: ["Wi-Fi": ["1.1.1.1"], "LAN": []]) { _ in true } == [:])
+    changed.join(pid: 4, current: ["Wi-Fi": ["1.1.1.1"], "LAN": []]) { _ in true }
+    #expect(changed.original["Wi-Fi"] == ["1.1.1.1"])
+    // Automatic DNS stays automatic.
+    var automatic = DNSState()
+    automatic.join(pid: 1, current: cleared) { _ in true }
+    automatic.connected(pid: 1, servers: ["10.1.0.1"], current: a)
+    #expect(automatic.leave(pid: 1, current: a) { _ in true } == ["Wi-Fi": []])
+}
+
 let good = ConnectRequest(server: "192.0.2.10", username: "me", password: "x y'$", split: .include, entries: ["10.20.30.0/24"])
 
 @Test func requestChecks() throws {
