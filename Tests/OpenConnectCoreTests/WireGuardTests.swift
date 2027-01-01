@@ -72,6 +72,17 @@ func tunnel(_ allowed: String) -> WireGuardConfig {
     #expect(try WireGuardConfig(full.replacingOccurrences(of: "vpn.example.com:51820", with: "[2001:db8::1]:1")).peers[0].endpoint?.host == "2001:db8::1")
 }
 
+@Test func splitDNS() throws {
+    func splits(_ dns: String, _ allowed: String) throws -> Bool {
+        try WireGuardConfig("[Interface]\nPrivateKey = \(keyA)\nDNS = \(dns)\n[Peer]\nPublicKey = \(keyB)\nAllowedIPs = \(allowed)").usesSplitDNS
+    }
+    #expect(try splits("10.43.0.10, cluster.local", "10.43.0.0/16"))
+    #expect(try !splits("10.43.0.10", "10.43.0.0/16"))
+    #expect(try !splits("cluster.local", "10.43.0.0/16"))
+    #expect(try !splits("10.43.0.10, cluster.local", "0.0.0.0/0"))
+    #expect(try !splits("10.43.0.10, cluster.local", "0.0.0.0/1, 128.0.0.0/1"))
+}
+
 /// The expected key was made with OpenSSL.
 @Test func publicKey() {
     let hex = { (s: String) in Data(stride(from: 0, to: 64, by: 2).map { UInt8(s.dropFirst($0).prefix(2), radix: 16)! }).base64EncodedString() }

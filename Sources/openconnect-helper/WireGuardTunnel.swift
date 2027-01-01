@@ -1,5 +1,6 @@
 import Foundation
 import OpenConnectCore
+import SystemConfiguration
 
 /// One WireGuard tunnel: runs wireguard-go and sets addresses, routes and DNS, until stdin closes.
 /// The routes through the tunnel go away together with its interface.
@@ -14,6 +15,8 @@ final class WireGuardTunnel {
     /// Peer addresses that the tunnel's own routes cover. They need a way around the tunnel.
     private var pinned: [String: (address: String, interface: String)] = [:]
     private var changedDNS: [DNSSetting] = []
+    /// Holds the split DNS. macOS removes it when this process ends, also after a crash.
+    private var dnsStore: SCDynamicStore?
 
     private init(_ config: WireGuardConfig) { self.config = config }
 
@@ -73,7 +76,7 @@ final class WireGuardTunnel {
         }
         pinPeers()
         for range in config.allowedIPs { try addRoutes(range, interface) }
-        setDNS()
+        try setDNS()
         say(HelperEvent.connected(ip: config.addresses.first?.address ?? "", interface: interface).line)
 
         guard !pinned.isEmpty else { return }
@@ -214,7 +217,17 @@ final class WireGuardTunnel {
 
     // MARK: DNS
 
-    private func setDNS() {
+    private func setDNS() throws {
+        if config.usesSplitDNS {
+            let name = "openconnect-\(getpid())"
+            let values = [kSCPropNetDNSServerAddresses: config.dnsServers, kSCPropNetDNSSupplementalMatchDomains: config.searchDomains]
+            guard let store = SCDynamicStoreCreate(nil, name as CFString, nil, nil),
+                  SCDynamicStoreAddTemporaryValue(store, "State:/Network/Service/\(name)/DNS" as CFString, values as CFDictionary)
+            else { throw RequestError(message: "The DNS settings were not changed: \(String(cString: SCErrorString(SCError())))") }
+            dnsStore = store
+            say("\(config.dnsServers.joined(separator: ", ")) is used only for \(config.searchDomains.joined(separator: ", ")).")
+            return
+        }
         for (setting, values) in [(DNSSetting.servers, config.dnsServers), (.domains, config.searchDomains)] where !values.isEmpty {
             changedDNS.append(setting)
             editDNSState(setting) { state in

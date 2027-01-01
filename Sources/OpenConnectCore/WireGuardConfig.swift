@@ -50,6 +50,12 @@ public struct WireGuardConfig: Equatable {
 
     public var allowedIPs: [IPRange] { peers.flatMap(\.allowedIPs) }
 
+    /// The tunnel's DNS servers answer only for the domains in its DNS line, and the Mac's own servers for everything
+    /// else. Without a domain, or when the whole internet goes through the tunnel, they answer for everything.
+    public var usesSplitDNS: Bool {
+        !dnsServers.isEmpty && !searchDomains.isEmpty && !allowedIPs.contains { $0.prefix <= 1 }
+    }
+
     /// The text of a new tunnel, with a new private key.
     public static func empty() -> String { "[Interface]\nPrivateKey = \(WireGuardKey().base64)\n" }
 

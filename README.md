@@ -22,6 +22,7 @@ It connects to the VPNs that client supports: Cisco AnyConnect and ocserv, Forti
 - **Idle connections** are kept open: when nothing arrives for a while, the app asks the server if it is still there.
 - **WireGuard**: import `.conf` files or a zip file with several of them, or start with an empty tunnel and a new key. The config is edited as text.
   - Tunnels are up at the same time as long as their `AllowedIPs` do not overlap. If they do, the second one is not connected and the message shows both networks. Importing them is always possible.
+  - With a domain in the DNS line, like `DNS = 10.43.0.10, cluster.local`, that server is asked only for names in this domain and the Mac's own DNS stays in use for the rest. Without a domain, or when all traffic goes through the tunnel, it is asked for everything.
   - Commands in a config (`PostUp` and the like) never run.
   - Tunnels that are up in another app, like WireGuard's own, are noticed only when they use exactly the same network.
 
