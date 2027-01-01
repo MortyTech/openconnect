@@ -7,6 +7,8 @@ import SystemConfiguration
 final class WireGuardTunnel {
     private let config: WireGuardConfig
     private let process = Process()
+    /// Not waitUntilExit: it wakes up many times a second as long as the tunnel is up.
+    private let ended = DispatchSemaphore(value: 0)
     /// Everything that changes the tunnel runs here, so stopping never meets a half-made change.
     private let queue = DispatchQueue(label: "tunnel")
     private var stopping = false
@@ -49,7 +51,7 @@ final class WireGuardTunnel {
                 throw error
             }
         }
-        process.waitUntilExit()
+        ended.wait()
         queue.sync {
             guard !stopping else { return }
             stop(status: nil)
@@ -116,6 +118,7 @@ final class WireGuardTunnel {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = output
+        process.terminationHandler = { [ended] _ in ended.signal() }
         do { try process.run() } catch { throw RequestError(message: "wireguard-go did not start: \(error.localizedDescription)") }
         Thread.detachNewThread { Self.log(output.fileHandleForReading) }
 
