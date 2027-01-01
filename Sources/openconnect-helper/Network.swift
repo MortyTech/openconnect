@@ -120,7 +120,7 @@ final class Network {
             guard changesDNS else { return }
             editDNSState { state in
                 for (service, servers) in state.leave(pid: getpid(), current: manualDNS(), isAlive: isAlive) {
-                    run("/usr/sbin/networksetup", ["-setdnsservers", service] + (servers.isEmpty ? ["Empty"] : servers))
+                    DNSSetting.servers.set(servers, for: service)
                 }
             }
         }

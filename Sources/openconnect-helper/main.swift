@@ -1,6 +1,7 @@
 // Root helper. It is installed root-owned and started by the app through sudo.
 //   connect: reads one ConnectRequest (JSON line) from stdin and runs openconnect until stdin closes.
 //            So the VPN also goes down cleanly when the app quits or crashes.
+//   wireguard: the same with one WireGuardRequest and wireguard-go.
 //   script:  called by openconnect; sets addresses and routes through vpnc-script.
 import Foundation
 import OpenConnectCore
@@ -106,6 +107,7 @@ func connect() -> Never {
 
 switch CommandLine.arguments.dropFirst().first {
 case "connect": connect()
+case "wireguard": WireGuardTunnel.main()
 case "script": runScript()
-default: fail("usage: openconnect-helper connect")
+default: fail("usage: openconnect-helper connect | wireguard")
 }

@@ -19,7 +19,7 @@ rm -rf "$target"
 mv "$target.new" "$target"
 
 temp=$(mktemp)
-echo "$user ALL=(root) NOPASSWD: $target/openconnect-helper connect" > "$temp"
+echo "$user ALL=(root) NOPASSWD: $target/openconnect-helper connect, $target/openconnect-helper wireguard" > "$temp"
 visudo -cqf "$temp"
 install -o root -g wheel -m 0440 "$temp" "$rule"
 rm -f "$temp"

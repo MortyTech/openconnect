@@ -97,11 +97,23 @@ func macDNSServers() -> [String] {
     return state?["ServerAddresses"] as? [String] ?? []
 }
 
+/// The two DNS settings of a network service, as `networksetup` names them.
+enum DNSSetting: String {
+    case servers = "dnsservers", domains = "searchdomains"
+
+    /// The file with the record that all helpers share.
+    var record: String { self == .servers ? "dns" : "domains" }
+
+    func set(_ values: [String], for service: String) {
+        run("/usr/sbin/networksetup", ["-set\(rawValue)", service] + (values.isEmpty ? ["Empty"] : values))
+    }
+}
+
 /// DNS servers set by hand, per network service. vpnc-script clears them when the VPN goes down.
-func manualDNS() -> [String: [String]] {
+func manualDNS(_ setting: DNSSetting = .servers) -> [String: [String]] {
     var result: [String: [String]] = [:]
     for line in run("/usr/sbin/networksetup", ["-listallnetworkservices"]).split(separator: "\n").dropFirst() where !line.hasPrefix("*") {
-        result[String(line)] = run("/usr/sbin/networksetup", ["-getdnsservers", String(line)])
+        result[String(line)] = run("/usr/sbin/networksetup", ["-get\(setting.rawValue)", String(line)])
             .split(separator: "\n").map(String.init).filter { !$0.contains(" ") }
     }
     return result
@@ -117,10 +129,10 @@ private func lock(_ name: String) -> Int32 {
 }
 
 /// Changes the DNS record that all helpers share. It is in /var/run, which is emptied when the Mac starts.
-func editDNSState(_ change: (inout DNSState) -> Void) {
+func editDNSState(_ setting: DNSSetting = .servers, _ change: (inout DNSState) -> Void) {
     let lock = lock("dns")
     defer { close(lock) }
-    let file = URL(fileURLWithPath: "/var/run/openconnect-dns.json")
+    let file = URL(fileURLWithPath: "/var/run/openconnect-\(setting.record).json")
     var state = (try? JSONDecoder().decode(DNSState.self, from: Data(contentsOf: file))) ?? DNSState()
     change(&state)
     do { try JSONEncoder().encode(state).write(to: file, options: .atomic) } catch {

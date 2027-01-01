@@ -1,5 +1,6 @@
 import OpenConnectCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 final class DetailsModel: ObservableObject {
@@ -9,6 +10,9 @@ final class DetailsModel: ObservableObject {
     /// Empty means: keep the saved password.
     @Published var password = ""
     @Published private(set) var hasPassword = false
+    /// The text of a WireGuard tunnel's config.
+    @Published var config = ""
+    private var savedConfig = ""
     @Published var showLog = false
 
     init(vpn: VPNManager) {
@@ -18,12 +22,16 @@ final class DetailsModel: ObservableObject {
 
     var saved: Profile? { vpn.store.profiles.first { $0.id == draft.id } }
     var isNew: Bool { selection != nil && saved == nil }
-    var isChanged: Bool { selection != nil && (draft != (saved ?? Profile(id: draft.id)) || !password.isEmpty) }
+    var isChanged: Bool { selection != nil && (draft != (saved ?? Profile(id: draft.id)) || !password.isEmpty || config != savedConfig) }
 
     var problem: String? {
         let p = draft.trimmed()
         if p.name.isEmpty { return "Enter a name." }
         if vpn.store.profiles.contains(where: { $0.id != p.id && $0.name == p.name }) { return "Another profile has this name." }
+        if p.isWireGuard {
+            do { _ = try WireGuardConfig(config) } catch { return (error as? RequestError)?.message }
+            return nil
+        }
         if !ConnectRequest.isValidServer(p.server) { return "Enter a server address, like vpn.example.com or 10.0.0.1:443." }
         if p.username.isEmpty { return "Enter a username." }
         if password.isEmpty && !hasPassword { return "Enter a password." }
@@ -51,13 +59,64 @@ final class DetailsModel: ObservableObject {
         if draft.id == profile.id { draft.pin = profile.pin }
     }
 
-    func add() {
+    func add(wireGuard: Bool = false) {
         guard canLeave() else { return }
         draft = Profile()
+        draft.wireGuard = wireGuard ? true : nil
+        config = wireGuard ? WireGuardConfig.empty() : ""
+        savedConfig = ""
         password = ""
         hasPassword = false
         showLog = false
         selection = draft.id
+    }
+
+    /// Adds tunnels from .conf files and from zip files with .conf files in them. Tunnels that overlap are
+    /// imported too: the check is made when connecting.
+    func importTunnels() {
+        guard canLeave() else { return }
+        discard()
+        let panel = NSOpenPanel()
+        panel.message = "Choose WireGuard config files, or zip files with configs."
+        panel.prompt = "Import"
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [UTType(filenameExtension: "conf"), .zip].compactMap { $0 }
+        guard panel.runModal() == .OK else { return }
+        importTunnels(from: panel.urls)
+    }
+
+    func importTunnels(from files: [URL]) {
+        var found: [(name: String, data: Data)] = [], problems: [String] = [], first: UUID?, count = 0
+        for file in files {
+            do {
+                let data = try Data(contentsOf: file)
+                guard file.pathExtension.lowercased() == "zip" else {
+                    found.append((file.lastPathComponent, data))
+                    continue
+                }
+                let inside = try ZipFile.files(in: data, suffix: ".conf")
+                if inside.isEmpty { problems.append("\(file.lastPathComponent): There is no .conf file in it.") }
+                found += inside
+            } catch { problems.append("\(file.lastPathComponent): \((error as? RequestError)?.message ?? error.localizedDescription)") }
+        }
+        for (file, data) in found {
+            var profile = Profile()
+            profile.wireGuard = true
+            profile.name = (file as NSString).deletingPathExtension.trimmingCharacters(in: .whitespacesAndNewlines)
+            do {
+                guard !profile.name.isEmpty else { throw RequestError(message: "The file has no name.") }
+                guard !vpn.store.profiles.contains(where: { $0.name == profile.name }) else { throw RequestError(message: "Another profile has this name.") }
+                guard let text = String(data: data, encoding: .utf8) else { throw RequestError(message: "This is not a text file.") }
+                _ = try WireGuardConfig(text)
+                try Keychain.set(text, for: profile.id)
+                try vpn.store.save(profile)
+                first = first ?? profile.id
+                count += 1
+            } catch { problems.append("\(file): \((error as? RequestError)?.message ?? error.localizedDescription)") }
+        }
+        if let first { load(first) }
+        vpn.onChange()
+        if !problems.isEmpty { alert("Imported \(count) of \(count + problems.count)", problems.joined(separator: "\n")) }
     }
 
     func revert() { load(isNew ? vpn.store.profiles.first?.id : draft.id) }
@@ -67,7 +126,8 @@ final class DetailsModel: ObservableObject {
         guard problem == nil else { return false }
         let profile = draft.trimmed()
         do {
-            if !password.isEmpty { try Keychain.set(password, for: profile.id) }
+            if profile.isWireGuard { try Keychain.set(config, for: profile.id) }
+            else if !password.isEmpty { try Keychain.set(password, for: profile.id) }
             try vpn.store.save(profile)
         } catch {
             alert("The profile was not saved", error.localizedDescription)
@@ -81,7 +141,7 @@ final class DetailsModel: ObservableObject {
     func delete() {
         if isNew { return revert() }
         guard let saved, vpn.connection(saved.id).state == .off,
-              alert("Delete “\(saved.name)”?", "The profile and its saved password are removed.", action: "Delete") else { return }
+              alert("Delete “\(saved.name)”?", saved.isWireGuard ? "The tunnel and its private key are removed." : "The profile and its saved password are removed.", action: "Delete") else { return }
         do { try vpn.store.delete(saved.id) } catch { alert("The profile was not deleted", error.localizedDescription) }
         load(vpn.store.profiles.first?.id)
         vpn.onChange()
@@ -99,6 +159,13 @@ final class DetailsModel: ObservableObject {
         selection = id
         draft = vpn.store.profiles.first { $0.id == id } ?? Profile()
         hasPassword = id.map(Keychain.exists) ?? false
+        savedConfig = ""
+        if draft.isWireGuard {
+            do { savedConfig = try Keychain.password(for: draft.id) ?? "" } catch {
+                alert("The config of “\(draft.name)” cannot be read", error.localizedDescription)
+            }
+        }
+        config = savedConfig
     }
 }
 
@@ -119,6 +186,7 @@ struct DetailsView: View {
                 VStack(spacing: 12) {
                     Text("No profiles yet").font(.title3)
                     Button("Add Profile") { model.add() }
+                    Button("Import WireGuard Tunnels…") { model.importTunnels() }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -130,13 +198,19 @@ struct DetailsView: View {
         VStack(spacing: 0) {
             List(selection: Binding(get: { model.selection }, set: { if let id = $0 { model.select(id) } })) {
                 ForEach(store.profiles) { ProfileRow(name: $0.name, connection: model.vpn.connection($0.id)).tag($0.id) }
-                if model.isNew { Text("New Profile").italic().tag(model.draft.id) }
+                if model.isNew { Text(model.draft.isWireGuard ? "New Tunnel" : "New Profile").italic().tag(model.draft.id) }
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
             Divider()
             HStack {
-                Button { model.add() } label: { Image(systemName: "plus").frame(width: 20, height: 20) }
+                Menu {
+                    Button("OpenConnect Profile") { model.add() }
+                    Divider()
+                    Button("Import WireGuard Tunnels…") { model.importTunnels() }
+                    Button("Empty WireGuard Tunnel") { model.add(wireGuard: true) }
+                } label: { Image(systemName: "plus").frame(width: 20, height: 20) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .help("Add a profile").accessibilityLabel("Add a profile")
                 Button { model.delete() } label: { Image(systemName: "minus").frame(width: 20, height: 20) }
                     .help("Delete this profile").accessibilityLabel("Delete this profile")
@@ -189,7 +263,11 @@ struct ProfilePane: View {
             }
             .padding(12)
             Divider()
-            if model.showLog { logView } else { settings }
+            if model.showLog { logView } else {
+                if model.draft.isWireGuard { tunnelSettings } else { settings }
+                Divider()
+                footer
+            }
         }
     }
 
@@ -213,70 +291,96 @@ struct ProfilePane: View {
         }
     }
 
-    private var settings: some View {
-        VStack(spacing: 0) {
-            Form {
-                Section {
-                    TextField("Name", text: $model.draft.name)
-                    TextField("Server", text: $model.draft.server, prompt: Text("vpn.example.com"))
-                    TextField("Username", text: $model.draft.username)
-                    SecureField("Password", text: $model.password, prompt: Text(model.hasPassword ? "Saved in Keychain" : "Required"))
+    private var tunnelSettings: some View {
+        let config = try? WireGuardConfig(model.config)
+        return VStack(alignment: .leading, spacing: 10) {
+            Grid(alignment: .leadingFirstTextBaseline, verticalSpacing: 10) {
+                GridRow {
+                    Text("Name")
+                    TextField("Name", text: $model.draft.name).labelsHidden()
                 }
-                Section {
-                    Picker("Through the VPN", selection: $model.draft.split) {
-                        Text("Server decides").tag(SplitMode.off)
-                        Text("Only these").tag(SplitMode.include)
-                        Text("All except these").tag(SplitMode.exclude)
-                    }
-                    .pickerStyle(.segmented)
-                    TextEditor(text: $model.draft.routes)
-                        .font(.system(.body, design: .monospaced))
-                        .frame(height: 80)
-                        .disabled(model.draft.split == .off)
-                        .opacity(model.draft.split == .off ? 0.4 : 1)
-                        .accessibilityLabel("IPs, networks and host names for the splitter")
-                    if model.draft.split == .exclude {
-                        Toggle("DNS through the VPN", isOn: $model.draft.vpnDNS)
-                    }
-                } footer: {
-                    Text(splitHelp)
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Section {
-                    Toggle("Reconnect automatically", isOn: $model.draft.autoReconnect)
-                } footer: {
-                    Text(model.draft.autoReconnect
-                         ? "Logs in again after a drop, or when no traffic comes back, until you disconnect."
-                         : "Off: works like openconnect in a terminal. It tries to resume for about 5 minutes, then stays disconnected.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Section("Advanced") {
-                    Picker("Protocol", selection: $model.draft.vpnProtocol) {
-                        ForEach(VPNProtocol.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    TextField("Group", text: $model.draft.group, prompt: Text("Optional"))
-                    TextField("Certificate fingerprint", text: $model.draft.pin, prompt: Text("Asked on first connect if needed"))
-                    Toggle("Use DTLS (UDP)", isOn: $model.draft.dtls)
+                GridRow {
+                    Text("Public key")
+                    Text(config?.privateKey.publicKey?.base64 ?? "–")
+                        .font(.system(.body, design: .monospaced)).textSelection(.enabled)
                 }
             }
-            .formStyle(.grouped)
-            Divider()
-            HStack {
-                if model.isChanged, let problem = model.problem {
-                    Text(problem).font(.callout).foregroundStyle(.red)
-                } else if connection.state != .off {
-                    Text("Changes are used the next time you connect.").font(.callout).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Revert") { model.revert() }.disabled(!model.isChanged && !model.isNew)
-                Button("Save") { model.save() }
-                    .keyboardShortcut("s")
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!model.isChanged || model.problem != nil)
+            TextEditor(text: $model.config)
+                .font(.system(.body, design: .monospaced))
+                .autocorrectionDisabled()
+                .border(Color(nsColor: .separatorColor))
+                .accessibilityLabel("WireGuard config")
+            if let ignored = config?.ignored, !ignored.isEmpty {
+                Text("\(ignored.joined(separator: ", ")) will not run.").font(.caption).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 12)
-            .frame(height: footerHeight)
         }
+        .padding(16)
+    }
+
+    private var settings: some View {
+        Form {
+            Section {
+                TextField("Name", text: $model.draft.name)
+                TextField("Server", text: $model.draft.server, prompt: Text("vpn.example.com"))
+                TextField("Username", text: $model.draft.username)
+                SecureField("Password", text: $model.password, prompt: Text(model.hasPassword ? "Saved in Keychain" : "Required"))
+            }
+            Section {
+                Picker("Through the VPN", selection: $model.draft.split) {
+                    Text("Server decides").tag(SplitMode.off)
+                    Text("Only these").tag(SplitMode.include)
+                    Text("All except these").tag(SplitMode.exclude)
+                }
+                .pickerStyle(.segmented)
+                TextEditor(text: $model.draft.routes)
+                    .font(.system(.body, design: .monospaced))
+                    .frame(height: 80)
+                    .disabled(model.draft.split == .off)
+                    .opacity(model.draft.split == .off ? 0.4 : 1)
+                    .accessibilityLabel("IPs, networks and host names for the splitter")
+                if model.draft.split == .exclude {
+                    Toggle("DNS through the VPN", isOn: $model.draft.vpnDNS)
+                }
+            } footer: {
+                Text(splitHelp)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Reconnect automatically", isOn: $model.draft.autoReconnect)
+            } footer: {
+                Text(model.draft.autoReconnect
+                     ? "Logs in again after a drop, or when no traffic comes back, until you disconnect."
+                     : "Off: works like openconnect in a terminal. It tries to resume for about 5 minutes, then stays disconnected.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Advanced") {
+                Picker("Protocol", selection: $model.draft.vpnProtocol) {
+                    ForEach(VPNProtocol.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                TextField("Group", text: $model.draft.group, prompt: Text("Optional"))
+                TextField("Certificate fingerprint", text: $model.draft.pin, prompt: Text("Asked on first connect if needed"))
+                Toggle("Use DTLS (UDP)", isOn: $model.draft.dtls)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var footer: some View {
+        HStack {
+            if model.isChanged, let problem = model.problem {
+                Text(problem).font(.callout).foregroundStyle(.red)
+            } else if connection.state != .off {
+                Text("Changes are used the next time you connect.").font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Revert") { model.revert() }.disabled(!model.isChanged && !model.isNew)
+            Button("Save") { model.save() }
+                .keyboardShortcut("s")
+                .buttonStyle(.borderedProminent)
+                .disabled(!model.isChanged || model.problem != nil)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: footerHeight)
     }
 }
 

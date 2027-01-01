@@ -27,15 +27,33 @@ final class VPNManager {
 
     func connect(_ id: UUID) {
         guard !installing, let profile = store.profiles.first(where: { $0.id == id }) else { return }
-        let request: ConnectRequest
+        let request: VPNRequest
         do {
+            if profile.isWireGuard { return start(id, try tunnelRequest(profile)) }
             guard let password = try Keychain.password(for: id), !password.isEmpty else { return onNeedsPassword(profile) }
-            request = profile.request(password: password)
-            try request.validate()
+            let values = profile.request(password: password)
+            try values.validate()
+            request = .openConnect(values)
         } catch {
             alert("Cannot connect \(profile.name)", (error as? RequestError)?.message ?? error.localizedDescription)
             return
         }
+        start(id, request)
+    }
+
+    /// Checks the tunnel against all that are up, or on their way up or down.
+    private func tunnelRequest(_ profile: Profile) throws -> VPNRequest {
+        let text = try Keychain.password(for: profile.id) ?? ""
+        let config = try WireGuardConfig(text)
+        for other in store.profiles where other.id != profile.id {
+            guard let running = connection(other.id).tunnel, let hit = config.conflict(with: running) else { continue }
+            throw RequestError(message: "Its AllowedIPs overlap with “\(other.name)”, which is connected: "
+                + "\(hit.own.description) and \(hit.other.description). Disconnect “\(other.name)” first, or change one of the configs.")
+        }
+        return .wireGuard(config, text: text)
+    }
+
+    private func start(_ id: UUID, _ request: VPNRequest) {
         if Helper.isCurrent { return connection(id).connect(request) }
         installing = true
         Task {

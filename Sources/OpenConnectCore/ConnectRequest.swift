@@ -18,6 +18,7 @@ public enum VPNProtocol: String, Codable, CaseIterable {
 
 public struct RequestError: Error, Equatable {
     public let message: String
+    public init(message: String) { self.message = message }
 }
 
 /// What the app sends to the root helper. The helper runs without asking for a password,

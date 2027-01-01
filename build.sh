@@ -18,11 +18,13 @@ cp "$bin/OpenConnect" "$app/Contents/MacOS/"
 cp packaging/install-helper.sh packaging/AppIcon.icns "$app/Contents/Resources/"
 cp "$bin/openconnect-helper" "$helper/"
 
-# Bundle Homebrew's openconnect with its libraries: the root helper must not run files from
+# Bundle Homebrew's openconnect with its libraries, and wireguard-go, which needs none: the root helper must not run files from
 # /opt/homebrew, which any program of the user can change.
 brew=$(brew --prefix)
 cp "$brew/etc/vpnc/vpnc-script" "$helper/"
-cp -L "$brew/bin/openconnect" "$helper/bin/"
+cp -L "$brew/bin/openconnect" "$brew/bin/wireguard-go" "$helper/bin/"
+chmod u+w "$helper/bin/wireguard-go"
+codesign -fs - "$helper/bin/wireguard-go" 2>/dev/null
 licenses=$app/Contents/Resources/Licenses
 mkdir "$licenses"
 echo "Homebrew packages in this app and where their source code is:" > "$licenses/SOURCES.txt"
@@ -40,6 +42,7 @@ license() {
   rm "$licenses/info"
 }
 license "$brew/bin/openconnect"
+license "$brew/bin/wireguard-go"
 deps() { otool -L "$1" | awk 'NR>1 {print $1}' | grep -vE '^(/usr/lib|/System)/' || true; }
 queue=("$helper/bin/openconnect")
 while ((${#queue[@]})); do

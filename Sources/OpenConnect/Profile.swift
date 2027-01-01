@@ -17,6 +17,10 @@ struct Profile: Codable, Identifiable, Equatable {
     var reconnect: Bool?
     var splitExclude: Bool?
     var macDNS: Bool?
+    /// A WireGuard tunnel. It uses only the name; its config is in the Keychain, because it has the private key.
+    var wireGuard: Bool?
+
+    var isWireGuard: Bool { wireGuard == true }
 
     var split: SplitMode {
         get { !splitEnabled ? .off : splitExclude == true ? .exclude : .include }
@@ -106,7 +110,7 @@ enum Keychain {
         SecItemCopyMatching(query(id) as CFDictionary, nil) == errSecSuccess
     }
 
-    /// nil removes the password.
+    /// nil removes the password. For a WireGuard tunnel the "password" is the whole config.
     static func set(_ password: String?, for id: UUID) throws {
         guard let password else {
             let status = SecItemDelete(query(id) as CFDictionary)

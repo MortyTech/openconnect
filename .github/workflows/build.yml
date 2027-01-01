@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: brew install openconnect
+      - run: brew install openconnect wireguard-go
       - run: swift test
       - name: Build the DMG
         run: |

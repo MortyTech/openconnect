@@ -4,7 +4,7 @@
 
 An unofficial, native macOS menu bar app for the [OpenConnect](https://www.infradead.org/openconnect/) command line client, with profiles and built-in split tunnelling. No terminal window to keep open.
 
-It connects to the VPNs that client supports: Cisco AnyConnect and ocserv, Fortinet, Palo Alto GlobalProtect, Pulse and Juniper, F5 and Array Networks.
+It connects to the VPNs that client supports: Cisco AnyConnect and ocserv, Fortinet, Palo Alto GlobalProtect, Pulse and Juniper, F5 and Array Networks. It also runs [WireGuard](https://www.wireguard.com/) tunnels, several at the same time.
 
 <p>
   <img src="docs/menu.png" width="400" alt="The menu: Disconnect All with the VPN address, VPN Details, a checked connected profile and a second profile to connect">
@@ -20,8 +20,12 @@ It connects to the VPNs that client supports: Cisco AnyConnect and ocserv, Forti
 - **Certificates**: an unknown server certificate is shown for you to approve, then pinned.
 - **Automatic reconnect** per profile (off by default): logs in again after a dropped connection, and also when the VPN looks connected but no traffic comes back. Off, it works like `openconnect` in a terminal.
 - **Idle connections** are kept open: when nothing arrives for a while, the app asks the server if it is still there.
+- **WireGuard**: import `.conf` files or a zip file with several of them, or start with an empty tunnel and a new key. The config is edited as text.
+  - Tunnels are up at the same time as long as their `AllowedIPs` do not overlap. If they do, the second one is not connected and the message shows both networks. Importing them is always possible.
+  - Commands in a config (`PostUp` and the like) never run.
+  - Tunnels that are up in another app, like WireGuard's own, are noticed only when they use exactly the same network.
 
-Login is by username and password. One-time codes, browser (SSO) login and client certificates are not supported yet.
+Login to an OpenConnect server is by username and password. One-time codes, browser (SSO) login and client certificates are not supported yet.
 
 ## Install
 
@@ -36,7 +40,7 @@ On the first connect, macOS asks for an admin password once to install the netwo
 You need [Homebrew](https://brew.sh) and the Xcode Command Line Tools (`xcode-select --install`).
 
 ```sh
-brew install openconnect
+brew install openconnect wireguard-go
 ./build.sh install
 ```
 
@@ -48,11 +52,12 @@ To remove the app, run `packaging/uninstall.sh`.
 
 Changing routes needs root, so the app has a small helper. This is what it can and cannot do:
 
-- The helper, the OpenConnect client and its libraries are copied to `/Library/PrivilegedHelperTools/OpenConnect`, owned by root, so other programs cannot replace them.
-- One rule in `/etc/sudoers.d` lets your user start only this helper, only with the `connect` argument, without a password. **This means any program running as your user can also start a VPN connection through it.**
-- The helper checks every value again and never accepts scripts or extra OpenConnect options.
+- The helper, the OpenConnect client with its libraries and wireguard-go are copied to `/Library/PrivilegedHelperTools/OpenConnect`, owned by root, so other programs cannot replace them.
+- One rule in `/etc/sudoers.d` lets your user start only this helper, only with the argument `connect` or `wireguard`, without a password. **This means any program running as your user can also start a VPN connection through it.**
+- The helper checks every value again and never accepts scripts, commands from a WireGuard config or extra OpenConnect options.
 - For host names that only the VPN's DNS server knows, the helper adds marked lines to `/etc/hosts` and removes them when the VPN goes down.
-- The VPN password goes through a pipe, never on a command line. Your username and the server address are visible in the process list.
+- A WireGuard config is kept in the macOS Keychain, because it has the private key.
+- The VPN password and the WireGuard config go through a pipe, never on a command line. Your username and the server address are visible in the process list.
 - The app contacts only your VPN server. It has no telemetry and no update check.
 
 ## Development
@@ -67,6 +72,6 @@ Changing routes needs root, so the app has a small helper. This is what it can a
 
 ## License
 
-This app's own code is under the [MIT License](LICENSE). The built app also contains the OpenConnect client (LGPL 2.1), vpnc-script (GPL 2 or later) and their libraries from Homebrew, under their own licenses. License texts and source links are in `OpenConnect.app/Contents/Resources/Licenses`.
+This app's own code is under the [MIT License](LICENSE). The built app also contains the OpenConnect client (LGPL 2.1), wireguard-go (MIT), vpnc-script (GPL 2 or later) and their libraries from Homebrew, under their own licenses. License texts and source links are in `OpenConnect.app/Contents/Resources/Licenses`.
 
-This project is not affiliated with the OpenConnect project or any VPN vendor.
+This project is not affiliated with the OpenConnect project, the WireGuard project or any VPN vendor. WireGuard is a registered trademark of Jason A. Donenfeld.

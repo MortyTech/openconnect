@@ -18,6 +18,11 @@ public enum ServerRoute {
         return pinned[1] != current.address || pinned[3] != current.interface
     }
 
+    /// Is there a host route to this address through this router?
+    public static func isPinned(_ address: String, to router: (address: String, interface: String), in table: String) -> Bool {
+        rows(table).contains { $0[0] == address && $0[1] == router.address && $0[3] == router.interface && $0[2].contains("S") }
+    }
+
     /// The router of the network in use, not of a VPN.
     public static func router(in table: String) -> (address: String, interface: String)? {
         rows(table).first {

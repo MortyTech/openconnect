@@ -1,6 +1,31 @@
 import Foundation
 import OpenConnectCore
 
+/// What a connection runs.
+enum VPNRequest {
+    case openConnect(ConnectRequest)
+    case wireGuard(WireGuardConfig, text: String)
+
+    /// The helper's argument.
+    var command: String {
+        switch self {
+        case .openConnect: "connect"
+        case .wireGuard: "wireguard"
+        }
+    }
+
+    var json: Data? {
+        switch self {
+        case .openConnect(let request): try? JSONEncoder().encode(request)
+        case .wireGuard(_, let text): try? JSONEncoder().encode(WireGuardRequest(config: text))
+        }
+    }
+
+    var reconnect: Bool {
+        if case .openConnect(let request) = self { request.reconnect } else { false }
+    }
+}
+
 /// One profile's VPN connection.
 @MainActor
 final class Connection: ObservableObject {
@@ -15,7 +40,7 @@ final class Connection: ObservableObject {
     var onChange: () -> Void = {}
     var onFailure: (Failure) -> Void = { _ in }
 
-    private var request: ConnectRequest?
+    private var request: VPNRequest?
     private var process: Process?
     private var input: FileHandle?
     private var attemptLog: [String] = []
@@ -29,7 +54,12 @@ final class Connection: ObservableObject {
     /// The helper was told to stop so that a new connection can start.
     private var redialing = false
 
-    func connect(_ request: ConnectRequest) {
+    /// The config a WireGuard tunnel runs with now, which can be older than the saved one.
+    var tunnel: WireGuardConfig? {
+        if case .wireGuard(let config, _) = request { config } else { nil }
+    }
+
+    func connect(_ request: VPNRequest) {
         guard state == .off else { return }
         self.request = request
         retries = 0
@@ -92,14 +122,14 @@ final class Connection: ObservableObject {
     }
 
     private func start() {
-        guard let request, let json = try? JSONEncoder().encode(request) else { return }
+        guard let request, let json = request.json else { return }
         attemptLog = []
         redialing = false
         reconnectingSince = .now
         watch.restart()
         let process = Process(), stdin = Pipe(), stdout = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
-        process.arguments = ["-n", Helper.path, "connect"]
+        process.arguments = ["-n", Helper.path, request.command]
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = stdout
@@ -159,7 +189,7 @@ final class Connection: ObservableObject {
         if state == .disconnecting { return set(.off) }
         if redialing { return start() }
 
-        let failure = Failure(log: attemptLog)
+        let failure = tunnel == nil ? Failure(log: attemptLog) : .other(attemptLog.last { !$0.isEmpty } ?? "The tunnel stopped without a message.")
         // A connection that was up and dropped is dialled again. A refused login or certificate is not.
         // Only with automatic reconnect on. There is no limit, because the network can be away for hours. Disconnect stops it.
         if case .other = failure, state != .connecting, request?.reconnect == true {
