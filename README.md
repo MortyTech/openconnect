@@ -7,8 +7,9 @@ An unofficial, native macOS menu bar app for the [OpenConnect](https://www.infra
 It connects to the VPNs that client supports: Cisco AnyConnect and ocserv, Fortinet, Palo Alto GlobalProtect, Pulse and Juniper, F5 and Array Networks. It also runs [WireGuard](https://www.wireguard.com/) tunnels, several at the same time.
 
 <p>
-  <img src="docs/menu.png" width="400" alt="The menu: Disconnect All with the VPN address, VPN Details, a checked connected profile and a second profile to connect">
-  <img src="docs/window.png" width="440" alt="The details window: profile list, server, username, password, the splitter with its list of IPs and automatic reconnect">
+  <img src="docs/menu.png" width="400" alt="The menu: Disconnect All with the addresses of both connected VPNs, VPN Details, two checked connected profiles and two more to connect">
+  <img src="docs/window.png" width="440" alt="The details window: profile list with the kind of each VPN, server, username, password, the splitter with its list and a custom DNS server for one domain">
+  <img src="docs/wireguard.png" width="440" alt="A WireGuard tunnel in the details window: name, public key and the config as text">
 </p>
 
 - **Profiles**: connect and disconnect each one from the menu bar, several at the same time.
