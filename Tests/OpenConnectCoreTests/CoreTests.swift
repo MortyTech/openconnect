@@ -75,12 +75,18 @@ let good = ConnectRequest(server: "192.0.2.10", username: "me", password: "x y'$
         { $0.username = "" }, { $0.username = "a\nb" }, { $0.password = "a\nb" }, { $0.password = "" },
         { $0.group = "a\0" }, { $0.pin = "pin-sha256:short" }, { $0.entries = [] }, { $0.entries = ["1.2.3.4;id"] },
         { $0.entries = ["a.example.com b.example.com"] }, { $0.entries = [""] }, { $0.split = .exclude; $0.entries = ["x"] },
+        { $0.dns = .custom }, { $0.dns = .custom; $0.dnsServers = ["10.0.0.53"] }, { $0.dns = .custom; $0.dnsDomains = ["a.example"] },
+        { $0.dns = .custom; $0.dnsServers = ["10.0.0.53/24"]; $0.dnsDomains = ["a.example"] },
+        { $0.dns = .custom; $0.dnsServers = ["10.0.0.53"]; $0.dnsDomains = ["a b"] },
     ]
     for (i, change) in changes.enumerated() {
         var request = good
         change(&request)
         #expect(throws: RequestError.self, "change \(i)") { try request.validate() }
     }
+    var request = good
+    (request.dns, request.dnsServers, request.dnsDomains) = (.custom, ["10.0.0.53"], ["corp.example", "lan"])
+    try request.validate()
     for server in ["vpn.example.com", "https://vpn.example.com:8443/group", "10.0.0.1:443"] {
         #expect(ConnectRequest.isValidServer(server))
     }
@@ -106,12 +112,33 @@ let good = ConnectRequest(server: "192.0.2.10", username: "me", password: "x y'$
     #expect(Splitter.environment(base) == base)
     var request = good
     request.split = .off
-    #expect(Splitter.settings(for: request) == [:])
 
     func result(_ request: ConnectRequest) -> [String: String] {
         Splitter.environment(base.merging(Splitter.settings(for: request)) { $1 }).filter { !$0.key.hasPrefix("OPENCONNECT_") }
     }
+    #expect(result(request) == base)
+    var noDNS = base
+    noDNS["INTERNAL_IP4_DNS"] = nil
+    noDNS["CISCO_DEF_DOMAIN"] = nil
+    request.dns = .mac
+    #expect(result(request) == noDNS)
+    request.dns = .custom
+    request.dnsServers = ["10.0.0.53"]
+    let own = result(request) // one route more, after the server's two
+    #expect(own["CISCO_SPLIT_INC"] == "3" && own["CISCO_SPLIT_INC_2_ADDR"] == "10.0.0.53" && own["CISCO_SPLIT_INC_2_MASKLEN"] == "32")
+    #expect(own["CISCO_SPLIT_INC_1_ADDR"] == "9.9.9.0" && own["INTERNAL_IP4_DNS"] == nil)
+    let all = Splitter.environment(["TUNDEV": "utun9"].merging(Splitter.settings(for: request)) { $1 })
+    #expect(all["CISCO_SPLIT_INC"] == nil) // everything goes through the VPN and must stay so
+
     request.split = .include
+    request.entries = ["10.20.30.0/24"]
+    #expect(result(request)["CISCO_SPLIT_INC"] == "2" && result(request)["CISCO_SPLIT_INC_1_ADDR"] == "10.0.0.53")
+    request.dnsServers = ["10.20.30.5"]
+    #expect(result(request)["CISCO_SPLIT_INC"] == "1") // in the list already
+    request.dns = .server
+    #expect(result(request)["INTERNAL_IP4_DNS"] == "8.8.8.8" && result(request)["CISCO_DEF_DOMAIN"] == "x")
+    #expect(result(request)["CISCO_SPLIT_INC"] == "2" && result(request)["CISCO_SPLIT_INC_1_ADDR"] == "8.8.8.8")
+    request.dns = .mac
     request.entries = ["10.20.30.0/24", "10.0.0.5", "git.example.com"]
     #expect(result(request) == [
         "TUNDEV": "utun9", "INTERNAL_IP4_ADDRESS": "10.1.1.2", "CISCO_SPLIT_INC": "2",
@@ -122,10 +149,11 @@ let good = ConnectRequest(server: "192.0.2.10", username: "me", password: "x y'$
     #expect(result(request) == ["TUNDEV": "utun9", "INTERNAL_IP4_ADDRESS": "10.1.1.2", "CISCO_SPLIT_INC": "0"])
 
     request.split = .exclude
+    request.dns = .server
     let withDNS = result(request)
     #expect(withDNS["CISCO_SPLIT_INC"] == "8" && withDNS["CISCO_SPLIT_INC_7_ADDR"] == "128.0.0.0" && withDNS["CISCO_SPLIT_EXC"] == nil)
     #expect(withDNS["INTERNAL_IP4_DNS"] == "8.8.8.8" && withDNS["CISCO_DEF_DOMAIN"] == "x" && withDNS["INTERNAL_IP6_ADDRESS"] == "fe80::1")
-    request.vpnDNS = false
+    request.dns = .mac
     #expect(result(request)["INTERNAL_IP4_DNS"] == nil && result(request)["CISCO_DEF_DOMAIN"] == nil)
 
     // Together the parts are every address from 1.0.0.0 on, without overlap.

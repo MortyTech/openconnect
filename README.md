@@ -14,8 +14,12 @@ It connects to the VPNs that client supports: Cisco AnyConnect and ocserv, Forti
 - **Profiles**: connect and disconnect each one from the menu bar, several at the same time.
 - **Splitter**: choose per profile what goes through the VPN. The list takes IPv4 addresses, networks and host names.
   - *Server decides*: no splitter.
-  - *Only these*: only your list goes through the VPN, and the Mac's DNS settings are not changed.
-  - *All except these*: everything goes through the VPN except your list. The server must allow internet access. You choose whether DNS goes through the VPN too.
+  - *Only these*: only your list goes through the VPN.
+  - *All except these*: everything goes through the VPN except your list. The server must allow internet access.
+- **DNS**: choose per profile who looks up names. The window shows what the VPN server sent, also when it is not used.
+  - *From the VPN*: the DNS servers that the VPN server sends.
+  - *This Mac's*: what the server sends is ignored. This is the default for *Only these*.
+  - *Custom*: your own DNS servers, asked through the VPN and only for the domains you enter.
 - **Passwords** are kept in the macOS Keychain.
 - **Certificates**: an unknown server certificate is shown for you to approve, then pinned.
 - **Automatic reconnect** per profile (off by default): logs in again after a dropped connection, and also when the VPN looks connected but no traffic comes back. Off, it works like `openconnect` in a terminal.

@@ -27,6 +27,16 @@ public enum VPNProtocol: String, Codable, CaseIterable {
     }
 }
 
+/// Who looks up names while the VPN is up.
+public enum DNSMode: String, Codable, CaseIterable {
+    /// The DNS servers that the VPN server sends.
+    case server
+    /// The Mac's own. What the server sends is not used.
+    case mac
+    /// The user's own DNS servers for the user's own domains, and the Mac's for everything else.
+    case custom
+}
+
 public struct RequestError: Error, Equatable {
     public let message: String
     public init(message: String) { self.message = message }
@@ -45,14 +55,17 @@ public struct ConnectRequest: Codable {
     public var split: SplitMode
     /// The splitter's IPs, networks and host names.
     public var entries: [String]
-    /// Only for `exclude`: use the VPN's DNS servers, or keep the Mac's own and reach them outside the VPN.
-    public var vpnDNS: Bool
+    public var dns: DNSMode
+    /// Only for `custom`: IPv4 addresses, and the domains they are asked for.
+    public var dnsServers: [String]
+    public var dnsDomains: [String]
     /// The app watches the tunnel and dials again. Off: plain openconnect, as in a terminal.
     public var reconnect: Bool
 
     public init(server: String, username: String, password: String, vpnProtocol: VPNProtocol = .anyconnect,
                 group: String = "", pin: String = "", dtls: Bool = false, split: SplitMode = .off,
-                entries: [String] = [], vpnDNS: Bool = true, reconnect: Bool = false) {
+                entries: [String] = [], dns: DNSMode = .server,
+                dnsServers: [String] = [], dnsDomains: [String] = [], reconnect: Bool = false) {
         self.server = server
         self.username = username
         self.password = password
@@ -62,7 +75,9 @@ public struct ConnectRequest: Codable {
         self.dtls = dtls
         self.split = split
         self.entries = entries
-        self.vpnDNS = vpnDNS
+        self.dns = dns
+        self.dnsServers = dnsServers
+        self.dnsDomains = dnsDomains
         self.reconnect = reconnect
     }
 
@@ -75,6 +90,9 @@ public struct ConnectRequest: Codable {
         s.range(of: #"\Apin-sha256:[A-Za-z0-9+/]{43}=\z"#, options: .regularExpression) != nil
     }
 
+    /// One label is enough here, e.g. "lan".
+    static func isDomain(_ s: String) -> Bool { SplitList.isHost("x." + s) }
+
     static func isPlainText(_ s: String) -> Bool {
         !s.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
     }
@@ -85,6 +103,11 @@ public struct ConnectRequest: Codable {
         guard !password.isEmpty, Self.isPlainText(password) else { throw RequestError(message: "The password is not valid.") }
         guard Self.isPlainText(group) else { throw RequestError(message: "The group is not valid.") }
         guard pin.isEmpty || Self.isValidPin(pin) else { throw RequestError(message: "The certificate fingerprint is not valid.") }
+        if dns == .custom {
+            if let bad = dnsServers.first(where: { $0.contains("/") || Route($0) == nil }) { throw RequestError(message: "DNS: “\(bad)” is not an IPv4 address.") }
+            if let bad = dnsDomains.first(where: { !Self.isDomain($0) }) { throw RequestError(message: "DNS: “\(bad)” is not a domain.") }
+            guard !dnsServers.isEmpty, !dnsDomains.isEmpty else { throw RequestError(message: "Your own DNS needs at least one server and one domain.") }
+        }
         guard split != .off else { return }
         guard entries.allSatisfy({ let list = SplitList($0); return list.invalid.isEmpty && list.entries.count == 1 }) else {
             throw RequestError(message: "The splitter's list is not valid.")

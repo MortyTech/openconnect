@@ -119,6 +119,18 @@ func manualDNS(_ setting: DNSSetting = .servers) -> [String: [String]] {
     return result
 }
 
+/// Asks these DNS servers only for these domains. It works as long as the result is kept, and macOS removes it
+/// when this process ends, also after a crash.
+func splitDNS(servers: [String], domains: [String]) throws -> SCDynamicStore {
+    let name = "openconnect-\(getpid())"
+    let values = [kSCPropNetDNSServerAddresses: servers, kSCPropNetDNSSupplementalMatchDomains: domains]
+    guard let store = SCDynamicStoreCreate(nil, name as CFString, nil, nil),
+          SCDynamicStoreAddTemporaryValue(store, "State:/Network/Service/\(name)/DNS" as CFString, values as CFDictionary)
+    else { throw RequestError(message: "The DNS settings were not changed: \(String(cString: SCErrorString(SCError())))") }
+    say("\(servers.joined(separator: ", ")) is used only for \(domains.joined(separator: ", ")).")
+    return store
+}
+
 func isAlive(_ pid: Int32) -> Bool { kill(pid, 0) == 0 }
 
 /// Holds the lock until the caller closes the result, so only one helper at a time makes changes.

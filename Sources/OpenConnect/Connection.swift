@@ -36,6 +36,8 @@ final class Connection: ObservableObject {
     @Published private(set) var state = State.off
     @Published private(set) var log: [String] = []
     private(set) var ip = ""
+    /// The DNS the VPN server sent, whether it is used or not. Nil: not known yet.
+    @Published private(set) var sentDNS: (servers: String, domain: String)?
 
     var onChange: () -> Void = {}
     var onFailure: (Failure) -> Void = { _ in }
@@ -124,6 +126,7 @@ final class Connection: ObservableObject {
     private func start() {
         guard let request, let json = request.json else { return }
         attemptLog = []
+        sentDNS = nil
         redialing = false
         reconnectingSince = .now
         watch.restart()
@@ -170,6 +173,7 @@ final class Connection: ObservableObject {
             case .connected(let address, let device):
                 ip = address
                 interface = device
+                if sentDNS == nil { sentDNS = ("", "") }
                 retries = 0
                 set(.connected)
             case .reconnecting:
@@ -178,6 +182,11 @@ final class Connection: ObservableObject {
             case .reconnected: set(.connected)
             }
             return
+        }
+        if line.hasPrefix(HelperEvent.dnsServersMark) {
+            sentDNS = (line.dropFirst(HelperEvent.dnsServersMark.count).split(separator: " ").joined(separator: ", "), "")
+        } else if line.hasPrefix(HelperEvent.dnsDomainMark) {
+            sentDNS = (sentDNS?.servers ?? "", String(line.dropFirst(HelperEvent.dnsDomainMark.count)))
         }
         attemptLog.append(line)
         append(line)

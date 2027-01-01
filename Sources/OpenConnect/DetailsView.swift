@@ -290,9 +290,23 @@ struct ProfilePane: View {
         switch model.draft.split {
         case .off: "The VPN server decides what goes through the VPN, often everything."
         case .include: "One IP, network or host name per line, like 10.20.30.0/24 or git.example.com. Everything else stays outside the VPN."
-        case .exclude: "These stay outside the VPN and everything else goes through it. The VPN server must allow internet access. "
-            + (model.draft.vpnDNS ? "Names are looked up by the VPN’s DNS server." : "Names are looked up by this Mac’s own DNS server, outside the VPN.")
+        case .exclude: "These stay outside the VPN and everything else goes through it. The VPN server must allow internet access."
         }
+    }
+
+    private var dnsHelp: String {
+        let help = switch model.draft.dns {
+        case .server: "The DNS server that the VPN sends looks up all names."
+        case .mac: "This Mac’s own DNS looks up all names. What the VPN sends is not used."
+        case .custom: "Your DNS server is asked through the VPN, only for these domains. This Mac’s own DNS looks up the rest."
+        }
+        guard connection.state != .off, let sent = connection.sentDNS else { return help }
+        if sent.servers.isEmpty { return help + "\nThe VPN sent no DNS server." }
+        return help + "\nThe VPN sent: \(sent.servers)" + (sent.domain.isEmpty ? "" : " for \(sent.domain)")
+    }
+
+    private func text(_ key: WritableKeyPath<Profile, String?>) -> Binding<String> {
+        Binding(get: { model.draft[keyPath: key] ?? "" }, set: { model.draft[keyPath: key] = $0.isEmpty ? nil : $0 })
     }
 
     private var tunnelSettings: some View {
@@ -342,12 +356,23 @@ struct ProfilePane: View {
                     .disabled(model.draft.split == .off)
                     .opacity(model.draft.split == .off ? 0.4 : 1)
                     .accessibilityLabel("IPs, networks and host names for the splitter")
-                if model.draft.split == .exclude {
-                    Toggle("DNS through the VPN", isOn: $model.draft.vpnDNS)
-                }
             } footer: {
                 Text(splitHelp)
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Picker("DNS", selection: $model.draft.dns) {
+                    Text("From the VPN").tag(DNSMode.server)
+                    Text("This Mac’s").tag(DNSMode.mac)
+                    Text("Custom").tag(DNSMode.custom)
+                }
+                .pickerStyle(.segmented)
+                if model.draft.dns == .custom {
+                    TextField("DNS servers", text: text(\.dnsServers), prompt: Text("10.0.0.53"))
+                    TextField("Only for domains", text: text(\.dnsDomains), prompt: Text("corp.example"))
+                }
+            } footer: {
+                Text(dnsHelp).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             }
             Section {
                 Toggle("Reconnect automatically", isOn: $model.draft.autoReconnect)

@@ -6,6 +6,9 @@ public enum HelperEvent: Equatable {
     case reconnecting
     case reconnected
 
+    /// Log lines with what the VPN server sent, also when it is not used.
+    public static let dnsServersMark = "VPN DNS servers: ", dnsDomainMark = "VPN DNS domain: "
+
     private static let mark = "@@openconnect "
 
     public var line: String {

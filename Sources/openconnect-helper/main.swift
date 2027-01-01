@@ -29,7 +29,8 @@ func runScript() -> Never {
 
     if process.terminationStatus == 0 {
         if reason == "connect" {
-            if let servers = env["INTERNAL_IP4_DNS"], !servers.isEmpty { say(Network.dnsMark + servers) }
+            if let servers = env["INTERNAL_IP4_DNS"], !servers.isEmpty { say(HelperEvent.dnsServersMark + servers) }
+            if let domain = env["CISCO_DEF_DOMAIN"], !domain.isEmpty { say(HelperEvent.dnsDomainMark + domain) }
             say(HelperEvent.connected(ip: env["INTERNAL_IP4_ADDRESS"] ?? "", interface: env["TUNDEV"] ?? "-").line)
         }
         if reason == "reconnect" { say(HelperEvent.reconnected.line) }

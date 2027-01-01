@@ -159,8 +159,7 @@ public struct WireGuardConfig: Equatable {
         text.count <= 5 && text.allSatisfy { $0.isASCII && $0.isNumber } ? Int(text) : nil
     }
 
-    /// One label is enough here, e.g. "lan".
-    private static func isDomain(_ text: String) -> Bool { SplitList.isHost("x." + text) }
+    private static func isDomain(_ text: String) -> Bool { ConnectRequest.isDomain(text) }
 
     private static func endpoint(_ text: String) -> Endpoint? {
         guard let colon = text.lastIndex(of: ":"), let n = number(String(text[text.index(after: colon)...])),

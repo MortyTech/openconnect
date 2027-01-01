@@ -16,7 +16,10 @@ struct Profile: Codable, Identifiable, Equatable {
     // Optional, because profiles saved by earlier versions do not have them. Use the properties below.
     var reconnect: Bool?
     var splitExclude: Bool?
-    var macDNS: Bool?
+    var macDNS: Bool? // only read: earlier versions had it for "All except these"
+    var dnsMode: DNSMode?
+    var dnsServers: String?
+    var dnsDomains: String?
     /// A WireGuard tunnel. It uses only the name; its config is in the Keychain, because it has the private key.
     var wireGuard: Bool?
 
@@ -33,9 +36,10 @@ struct Profile: Codable, Identifiable, Equatable {
         }
     }
 
-    var vpnDNS: Bool {
-        get { macDNS != true }
-        set { macDNS = newValue ? nil : true }
+    /// Until the user chooses, it is what earlier versions did: the server's DNS, but not with "Only these".
+    var dns: DNSMode {
+        get { dnsMode ?? (split == .include || split == .exclude && macDNS == true ? .mac : .server) }
+        set { dnsMode = newValue }
     }
 
     var autoReconnect: Bool {
@@ -46,8 +50,13 @@ struct Profile: Codable, Identifiable, Equatable {
     func request(password: String) -> ConnectRequest {
         ConnectRequest(server: server, username: username, password: password, vpnProtocol: vpnProtocol,
                        group: group, pin: pin, dtls: dtls,
-                       split: split, entries: split == .off ? [] : SplitList(routes).entries, vpnDNS: vpnDNS,
+                       split: split, entries: split == .off ? [] : SplitList(routes).entries, dns: dns,
+                       dnsServers: dns == .custom ? Self.words(dnsServers) : [], dnsDomains: dns == .custom ? Self.words(dnsDomains) : [],
                        reconnect: autoReconnect)
+    }
+
+    private static func words(_ text: String?) -> [String] {
+        (text ?? "").split { $0.isWhitespace || $0 == "," }.map(String.init)
     }
 
     func trimmed() -> Profile {

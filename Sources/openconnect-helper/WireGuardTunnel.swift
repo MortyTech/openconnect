@@ -15,7 +15,7 @@ final class WireGuardTunnel {
     /// Peer addresses that the tunnel's own routes cover. They need a way around the tunnel.
     private var pinned: [String: (address: String, interface: String)] = [:]
     private var changedDNS: [DNSSetting] = []
-    /// Holds the split DNS. macOS removes it when this process ends, also after a crash.
+    /// Keeps the split DNS in use.
     private var dnsStore: SCDynamicStore?
 
     private init(_ config: WireGuardConfig) { self.config = config }
@@ -219,13 +219,7 @@ final class WireGuardTunnel {
 
     private func setDNS() throws {
         if config.usesSplitDNS {
-            let name = "openconnect-\(getpid())"
-            let values = [kSCPropNetDNSServerAddresses: config.dnsServers, kSCPropNetDNSSupplementalMatchDomains: config.searchDomains]
-            guard let store = SCDynamicStoreCreate(nil, name as CFString, nil, nil),
-                  SCDynamicStoreAddTemporaryValue(store, "State:/Network/Service/\(name)/DNS" as CFString, values as CFDictionary)
-            else { throw RequestError(message: "The DNS settings were not changed: \(String(cString: SCErrorString(SCError())))") }
-            dnsStore = store
-            say("\(config.dnsServers.joined(separator: ", ")) is used only for \(config.searchDomains.joined(separator: ", ")).")
+            dnsStore = try splitDNS(servers: config.dnsServers, domains: config.searchDomains)
             return
         }
         for (setting, values) in [(DNSSetting.servers, config.dnsServers), (.domains, config.searchDomains)] where !values.isEmpty {

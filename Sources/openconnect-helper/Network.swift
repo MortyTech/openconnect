@@ -1,5 +1,6 @@
 import Foundation
 import OpenConnectCore
+import SystemConfiguration
 
 /// What the splitter needs besides vpnc-script: routes for host names and for exceptions, names in
 /// /etc/hosts, and the user's own DNS settings. Everything is undone in `finish`.
@@ -9,7 +10,9 @@ final class Network {
     private var vpnDNS: [String] = []
     private var finished = false
     /// vpnc-script changes the Mac's DNS servers.
-    private var changesDNS: Bool { request.split == .off || request.split == .exclude && request.vpnDNS }
+    private var changesDNS: Bool { request.dns == .server }
+    /// Keeps the user's own DNS in use.
+    private var dnsStore: SCDynamicStore?
     // Exceptions: the routes that were added, the router they lead to, and the addresses found so far.
     private var exceptions: [Route] = []
     private var router = ""
@@ -29,14 +32,22 @@ final class Network {
 
     /// Follows the output of openconnect and of the script.
     func read(_ line: String) {
-        if line.hasPrefix(Self.dnsMark) {
-            let servers = line.dropFirst(Self.dnsMark.count).split(separator: " ").map(String.init).filter { Route($0) != nil }
+        if line.hasPrefix(HelperEvent.dnsServersMark) {
+            let servers = line.dropFirst(HelperEvent.dnsServersMark.count).split(separator: " ").map(String.init).filter { Route($0) != nil }
             queue.async {
                 self.vpnDNS = servers
                 if self.changesDNS { editDNSState { $0.connected(pid: getpid(), servers: servers, current: manualDNS()) } }
             }
         }
         guard let event = HelperEvent(line: line) else { return }
+        if case .connected = event, request.dns == .custom {
+            queue.async {
+                guard !self.finished, self.dnsStore == nil else { return }
+                do { self.dnsStore = try splitDNS(servers: self.request.dnsServers, domains: self.request.dnsDomains) } catch {
+                    say((error as? RequestError)?.message ?? error.localizedDescription)
+                }
+            }
+        }
         switch (request.split, event) {
         case (.include, .connected(_, let interface)):
             guard interface.hasPrefix("utun"), !list.hosts.isEmpty else { return }
@@ -58,11 +69,9 @@ final class Network {
         }
     }
 
-    static let dnsMark = "VPN DNS servers: "
-
-    /// "Only these": asks the VPN's DNS first, because it can know names that nobody else knows.
+    /// "Only these": asks the user's own DNS or the VPN's first, because it can know names that nobody else knows.
     private func routeHosts(through interface: String) {
-        let servers = queue.sync { Array(vpnDNS.prefix(2)) }
+        let servers = queue.sync { Array((request.dnsServers + vpnDNS).prefix(2)) }
         // The servers are often outside the list, so they get a route for the time of the questions.
         let temporary = servers.compactMap(Route.init).filter { addRoute($0, ["-interface", interface]) }
         let inside = lookUp(list.hosts) { host in
@@ -98,7 +107,7 @@ final class Network {
         guard !finished, let now = ServerRoute.router(in: routingTable())?.address else { return }
         if now != router { removeExceptions() }
         router = now
-        let hosts = list.hosts.flatMap { found[$0] ?? [] }, dns = request.vpnDNS ? [] : macDNSServers()
+        let hosts = list.hosts.flatMap { found[$0] ?? [] }, dns = request.dns == .server ? [] : macDNSServers()
         let local = localNetworks()
         for route in list.routes + (hosts + dns).compactMap(Route.init)
         where !exceptions.contains(route) && !local.contains(where: { $0.contains(route) }) {
@@ -115,6 +124,7 @@ final class Network {
     func finish() {
         queue.sync {
             finished = true
+            dnsStore = nil
             removeExceptions()
             editHosts { HostsFile.removing(from: $0) { $0 == getpid() } }
             guard changesDNS else { return }
