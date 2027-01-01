@@ -22,6 +22,9 @@ struct Profile: Codable, Identifiable, Equatable {
 
     var isWireGuard: Bool { wireGuard == true }
 
+    /// What kind of VPN this is, for the profile list.
+    var kind: String { isWireGuard ? "WireGuard" : vpnProtocol.shortTitle }
+
     var split: SplitMode {
         get { !splitEnabled ? .off : splitExclude == true ? .exclude : .include }
         set {

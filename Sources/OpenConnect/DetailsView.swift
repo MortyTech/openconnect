@@ -197,7 +197,7 @@ struct DetailsView: View {
     private var sidebar: some View {
         VStack(spacing: 0) {
             List(selection: Binding(get: { model.selection }, set: { if let id = $0 { model.select(id) } })) {
-                ForEach(store.profiles) { ProfileRow(name: $0.name, connection: model.vpn.connection($0.id)).tag($0.id) }
+                ForEach(store.profiles) { ProfileRow(name: $0.name, kind: $0.kind, connection: model.vpn.connection($0.id)).tag($0.id) }
                 if model.isNew { Text(model.draft.isWireGuard ? "New Tunnel" : "New Profile").italic().tag(model.draft.id) }
             }
             .listStyle(.sidebar)
@@ -227,15 +227,19 @@ struct DetailsView: View {
 
 struct ProfileRow: View {
     let name: String
+    let kind: String
     @ObservedObject var connection: Connection
 
     var body: some View {
         HStack {
             Circle().fill(connection.state.color).frame(width: 8, height: 8)
-            Text(name).lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name).lineLimit(1)
+                Text(kind).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(name), \(connection.state.title)")
+        .accessibilityLabel("\(name), \(kind), \(connection.state.title)")
     }
 }
 

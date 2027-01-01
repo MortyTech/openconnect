@@ -14,6 +14,17 @@ public enum VPNProtocol: String, Codable, CaseIterable {
         case .array: "Array Networks"
         }
     }
+
+    /// For the profile list.
+    public var shortTitle: String {
+        switch self {
+        case .anyconnect: "Cisco AnyConnect"
+        case .nc: "Juniper"
+        case .gp: "GlobalProtect"
+        case .pulse: "Pulse Secure"
+        case .f5, .fortinet, .array: title
+        }
+    }
 }
 
 public struct RequestError: Error, Equatable {
