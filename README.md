@@ -1,4 +1,4 @@
-<img src="packaging/icon.png" width="128" alt="App icon: an O with two network cables wound around it">
+<img src="packaging/icon.png" width="128" alt="App icon: a green and a blue ring, linked">
 
 # OpenConnect for Mac
 
